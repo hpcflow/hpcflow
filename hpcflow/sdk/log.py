@@ -10,6 +10,8 @@ from typing import ClassVar, TYPE_CHECKING
 import contextlib
 from collections.abc import Iterator
 
+from hpcflow.sdk.instrumentation import TimeIt as TimeIt
+
 if TYPE_CHECKING:
     from .app import BaseApp
 

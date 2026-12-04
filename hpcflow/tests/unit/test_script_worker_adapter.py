@@ -32,6 +32,7 @@ from hpcflow.sdk.execution.script_worker.service import (
     ScriptWorkerServiceError,
 )
 from hpcflow.sdk.instrumentation import TimeIt
+from hpcflow.sdk.monitoring.active_runs import read_activity
 from hpcflow.sdk.scripting import ScriptWriter
 from hpcflow.sdk.scripting.writer import ScriptWorkerArgs
 from hpcflow.sdk.submission.shells import get_shell
@@ -175,6 +176,13 @@ async def test_jobscript_executor_runs_snippets_on_legacy_or_worker_path(
     assert ("--enable-script-workers" in jobscript_text) is effective_script_workers
 
     await executor._execute()
+
+    activity = read_activity(
+        str(workflow.path), workflow.id_, 0, executor.jobscript_idx, 0
+    )
+    assert activity is not None
+    assert activity.cursor == len(activity.run_ids) - 1
+    assert activity.active is None
 
     finalized_runs = workflow.get_all_EARs()
     assert all(run.end_time is not None for run in finalized_runs)

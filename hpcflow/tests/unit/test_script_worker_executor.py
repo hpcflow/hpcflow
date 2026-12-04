@@ -142,6 +142,8 @@ async def test_jobscript_reaps_real_workers_on_exception_or_cancellation(
     executor = hf.JobscriptExecutor.__new__(hf.JobscriptExecutor)
     executor.workflow = Mock()
     executor.jobscript = Mock(all_EAR_IDs=[])
+    executor.submission_idx = 0
+    executor.jobscript_idx = 0
     executor.array_idx = None
     executor.script_workers = {
         name: cast(ScriptWorkerClient, worker)

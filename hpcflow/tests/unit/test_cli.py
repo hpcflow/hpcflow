@@ -19,6 +19,38 @@ from hpcflow.sdk.cli_common import BoolOrString
 from hpcflow.sdk.demo.cli import get_demo_workflow_CLI
 
 
+@pytest.mark.parametrize("args", [[], ["--run-id", "0", "--first-failed"]])
+def test_cli_debug_requires_exactly_one_selector(args: list[str]) -> None:
+    command = _make_workflow_CLI(hf).commands["debug-execute-run"]
+    result = CliRunner().invoke(command, args, obj=Mock(spec=Workflow))
+    assert result.exit_code == 2
+    assert "Specify exactly one" in result.output
+
+
+@pytest.mark.parametrize("answer", ["n\n", "y\n", None])
+def test_cli_debug_edit_confirmation(
+    answer: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hpcflow.sdk.submission import debug
+
+    prepared = Mock(run_id=7, script_path=Path("script.py"))
+    prepared.execute.return_value = 23
+    prepare = Mock(return_value=prepared)
+    monkeypatch.setattr(debug, "prepare_debug_run", prepare)
+    command = _make_workflow_CLI(hf).commands["debug-execute-run"]
+    args = ["--run-id", "7", "--direct"]
+    if answer is None:
+        args += ["--yes"]
+    result = CliRunner().invoke(command, args, input=answer, obj=Mock(spec=Workflow))
+    assert "script.py" in result.output
+    if answer == "n\n":
+        assert result.exit_code == 1
+        prepared.execute.assert_not_called()
+    else:
+        assert result.exit_code == 23
+        prepared.execute.assert_called_once_with()
+
+
 @pytest.mark.parametrize("command_name", ["go", "demo-go", "submit"])
 @pytest.mark.parametrize("ret_id", [False, True])
 @pytest.mark.parametrize("print_idx", [False, True])
@@ -315,21 +347,30 @@ def test_cli_export_array_output_invalid_options(tmp_path: Path, options: list[s
         (["p1.a", "p2", "--status"], ("p1.a", "p2"), True),
     ],
 )
+@pytest.mark.parametrize("use_temp_dir", [False, True])
 def test_cli_consolidate_array_outputs(
-    tmp_path: Path, args: list[str], names: tuple[str, ...] | None, status: bool
+    tmp_path: Path,
+    args: list[str],
+    names: tuple[str, ...] | None,
+    status: bool,
+    use_temp_dir: bool,
 ):
     workflow = Mock(spec=Workflow)
     workflow.consolidate_array_outputs.return_value = {
-        "p1.a": tmp_path / "p1.a" / "consolidated.npz.zst",
-        "p1.a.__mask__": tmp_path / "p1.a.__mask__" / "consolidated.npz.zst",
+        "p1.a": tmp_path / "p1.a" / "consolidated.zip",
+        "p1.a.__mask__": tmp_path / "p1.a.__mask__" / "consolidated.zip",
     }
     command = _make_workflow_CLI(hf).commands["consolidate-array-outputs"]
+    if use_temp_dir:
+        args = [*args, "--temp-dir", str(tmp_path)]
     result = CliRunner().invoke(command, args, obj=workflow)
     assert result.exit_code == 0, result.output
-    workflow.consolidate_array_outputs.assert_called_once_with(names, status=status)
+    workflow.consolidate_array_outputs.assert_called_once_with(
+        names, status=status, temp_dir=tmp_path if use_temp_dir else None
+    )
     assert result.output.splitlines() == [
-        f"p1.a: {tmp_path / 'p1.a' / 'consolidated.npz.zst'}",
-        f"p1.a.__mask__: {tmp_path / 'p1.a.__mask__' / 'consolidated.npz.zst'}",
+        f"p1.a: {tmp_path / 'p1.a' / 'consolidated.zip'}",
+        f"p1.a.__mask__: {tmp_path / 'p1.a.__mask__' / 'consolidated.zip'}",
     ]
 
 
@@ -338,11 +379,18 @@ def test_cli_consolidate_array_outputs(
     [([], True), (["--consolidate"], True), (["--no-consolidate"], False)],
 )
 @pytest.mark.parametrize("top_level", [False, True])
+@pytest.mark.parametrize("use_temp_dir", [False, True])
 def test_cli_zip_consolidate_option(
-    tmp_path: Path, args: list[str], consolidate: bool, top_level: bool
+    tmp_path: Path,
+    args: list[str],
+    consolidate: bool,
+    top_level: bool,
+    use_temp_dir: bool,
 ):
     workflow = Mock(spec=Workflow)
     workflow.zip.return_value = str(tmp_path / "wk.zip")
+    if use_temp_dir:
+        args = [*args, "--temp-dir", str(tmp_path)]
     if top_level:
         app = Mock(wraps=hf)
         app._resolve_workflow_reference.return_value = str(tmp_path / "wk")
@@ -360,6 +408,7 @@ def test_cli_zip_consolidate_option(
         include_execute=False,
         include_rechunk_backups=False,
         consolidate=consolidate,
+        temp_dir=tmp_path if use_temp_dir else None,
     )
     assert str(tmp_path / "wk.zip") in result.output
 
@@ -513,7 +562,7 @@ def test_cli_make_demo_workflow_add_sub(tmp_path, cli_runner):
             "--add-submission",
         ]
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output or str(result.exception)
     wk_path = Path(result.stdout_bytes.decode().strip())
     assert wk_path.is_dir()
     wk = hf.Workflow(wk_path)

@@ -165,6 +165,8 @@ async def test_worker_cleanup_failure_does_not_skip_jobscript_cleanup(
     executor = hf.JobscriptExecutor.__new__(hf.JobscriptExecutor)
     executor.workflow = MagicMock()
     executor.jobscript = Mock(all_EAR_IDs=[])
+    executor.submission_idx = 0
+    executor.jobscript_idx = 0
     executor.array_idx = array_idx
     executor.jobscript_std = Mock()
     completion = Mock()
@@ -214,6 +216,8 @@ async def test_jobscript_cancellation_waits_for_worker_and_completion_cleanup(
     executor = hf.JobscriptExecutor.__new__(hf.JobscriptExecutor)
     executor.workflow = MagicMock()
     executor.jobscript = Mock(all_EAR_IDs=[])
+    executor.submission_idx = 0
+    executor.jobscript_idx = 0
     executor.array_idx = None
     executor.jobscript_std = Mock()
     completion = Mock()

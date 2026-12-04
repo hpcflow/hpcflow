@@ -44,6 +44,7 @@ from hpcflow.sdk.wait.wait_client import WaitClient
 
 if TYPE_CHECKING:
     from hpcflow.sdk.core.types import BlockActionKey
+    from hpcflow.sdk.monitoring.active_runs import ActiveRunTracker
 
 # TODO: add a `hpcflow manage test-compute-connectivity` to check which if
 # any directions are communicable between host (i.e. login node) and
@@ -136,6 +137,7 @@ class JobscriptExecutor(AppAware):
         self.script_workers: dict[str, ScriptWorkerClient] = {}
 
         self.jobscript_server: JobscriptServer | None = None
+        self.active_run_tracker: ActiveRunTracker | None = None
 
         self.runs: dict[int, ElementActionRun] = {}
 
@@ -222,6 +224,8 @@ class JobscriptExecutor(AppAware):
         await await_cleanup(asyncio.create_task(stop_workers()))
 
     async def _execute(self):
+        from hpcflow.sdk.monitoring.active_runs import ActiveRunTracker
+
         self.runs = self.workflow.get_EARs_from_IDs(
             self.jobscript.all_EAR_IDs,
             as_dict=True,
@@ -229,10 +233,24 @@ class JobscriptExecutor(AppAware):
         await self._start_server()
 
         try:
-            for action in self._iter_actions():
-                results = await self._execute_action(action)
-                new_run_skips = await self._finish_action(action=action, results=results)
-                self._update_cached_run_skips(new_run_skips)
+            self.active_run_tracker = ActiveRunTracker.for_workflow(
+                self.workflow,
+                self.submission_idx,
+                self.jobscript_idx,
+                array_idx=self.array_idx,
+            )
+            tracking_ctx = (
+                self.active_run_tracker.context()
+                if self.active_run_tracker is not None
+                else contextlib.nullcontext()
+            )
+            with tracking_ctx:
+                for action in self._iter_actions():
+                    results = await self._execute_action(action)
+                    new_run_skips = await self._finish_action(
+                        action=action, results=results
+                    )
+                    self._update_cached_run_skips(new_run_skips)
 
         finally:
             await await_cleanup(asyncio.create_task(self._cleanup()))
@@ -302,8 +320,14 @@ class JobscriptExecutor(AppAware):
         results: list[JobscriptRunResult] = []
         try:
             for js_run in action.runs:
-                with self._app.log.temporary_file_logger(js_run.run_log_path):
-                    result = await self._execute_run(action=action, js_run=js_run)
+                if self.active_run_tracker is not None:
+                    self.active_run_tracker.start([js_run.run_id])
+                try:
+                    with self._app.log.temporary_file_logger(js_run.run_log_path):
+                        result = await self._execute_run(action=action, js_run=js_run)
+                finally:
+                    if self.active_run_tracker is not None:
+                        self.active_run_tracker.finish([js_run.run_id])
                 results.append(result)
                 for run_id in result.new_run_skips:
                     self.runs[run_id]._skip = SkipReason.LOOP_TERMINATION.value
@@ -866,6 +890,11 @@ class JobscriptExecutor(AppAware):
 
             if finalized_runs:
                 self.store.set_run_ends(finalized_runs)
+
+        if new_run_skips:
+            from hpcflow.sdk.monitoring.active_runs import note_changed_runs
+
+            note_changed_runs(self.workflow, new_run_skips)
 
         # after persistence commits, notify any waiters:
         for finalized_run in finalized_runs:

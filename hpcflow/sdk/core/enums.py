@@ -160,6 +160,11 @@ class EARStatus(_ReportableStateEnum):
         )
 
     @classmethod
+    def get_non_running_submitted_states(cls) -> frozenset[EARStatus]:
+        """Return terminal states using the monitoring API's existing name."""
+        return cls.get_terminal_states()
+
+    @classmethod
     def get_pre_running_states(cls) -> frozenset[EARStatus]:
         return frozenset({cls.pending, cls.prepared, cls.submitted})
 

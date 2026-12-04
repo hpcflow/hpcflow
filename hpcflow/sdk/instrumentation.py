@@ -10,9 +10,10 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
+from threading import Lock, get_ident, local
 from typing import Literal, ParamSpec, TypeVar
 
 P = ParamSpec("P")
@@ -30,6 +31,14 @@ class _Summary:
     max: float
     sum: float
     children: dict[tuple[str, ...], _Summary]
+
+
+@dataclass
+class _ThreadTrace:
+    trace: list[str] = field(default_factory=list)
+    trace_idx: list[int] = field(default_factory=list)
+    trace_prev: list[str] = field(default_factory=list)
+    trace_idx_prev: list[int] = field(default_factory=list)
 
 
 _current_timeit: ContextVar[TimeIt | None] = ContextVar(
@@ -71,6 +80,9 @@ class TimeIt:
         self.trace_idx: list[int] = []
         self.trace_prev: list[str] = []
         self.trace_idx_prev: list[int] = []
+        self._owner_thread = get_ident()
+        self._worker_traces = local()
+        self._timers_lock = Lock()
 
         # overall/process-level timing metadata; these are optional because a run-level
         # TimeIt session generally does not have CLI timings:
@@ -126,9 +138,8 @@ class TimeIt:
         if session is None:
             return self
 
-        session._start_span(self.name)
+        self._trace_key = session._start_span(self.name)
         self._tic = time.perf_counter()
-        self._trace_key = tuple(session.trace)
 
         return self
 
@@ -151,28 +162,38 @@ class TimeIt:
 
         try:
             elapsed = time.perf_counter() - self._tic
-            session.timers[self._trace_key].append(elapsed)
+            with session._timers_lock:
+                session.timers[self._trace_key].append(elapsed)
         finally:
             session._finish_span()
 
-    def _start_span(self, name: str) -> tuple[str, ...]:
-        self.trace.append(name)
-        trace_key = tuple(self.trace)
+    def _thread_trace(self) -> TimeIt | _ThreadTrace:
+        if get_ident() == self._owner_thread:
+            return self
+        if not hasattr(self._worker_traces, "state"):
+            self._worker_traces.state = _ThreadTrace()
+        return self._worker_traces.state
 
-        if self.trace_prev == self.trace:
-            new_trace_idx = self.trace_idx_prev[-1] + 1
+    def _start_span(self, name: str) -> tuple[str, ...]:
+        trace = self._thread_trace()
+        trace.trace.append(name)
+        trace_key = tuple(trace.trace)
+
+        if trace.trace_prev == trace.trace:
+            new_trace_idx = trace.trace_idx_prev[-1] + 1
         else:
             new_trace_idx = 0
 
-        self.trace_idx.append(new_trace_idx)
+        trace.trace_idx.append(new_trace_idx)
         return trace_key
 
     def _finish_span(self) -> None:
-        self.trace_prev = list(self.trace)
-        self.trace_idx_prev = list(self.trace_idx)
+        trace = self._thread_trace()
+        trace.trace_prev = list(trace.trace)
+        trace.trace_idx_prev = list(trace.trace_idx)
 
-        self.trace.pop()
-        self.trace_idx.pop()
+        trace.trace.pop()
+        trace.trace_idx.pop()
 
     # ------------------------------------------------------------------
     # Decorator API
@@ -195,7 +216,8 @@ class TimeIt:
                 return func(*args, **kwargs)
             finally:
                 elapsed = time.perf_counter() - tic
-                session.timers[trace_key].append(elapsed)
+                with session._timers_lock:
+                    session.timers[trace_key].append(elapsed)
                 session._finish_span()
 
         return wrapper
@@ -207,6 +229,9 @@ class TimeIt:
     def _summarise(self) -> dict[tuple[str, ...], _Summary]:
         """Produce machine-readable timing statistics."""
 
+        with self._timers_lock:
+            timers = {key: tuple(values) for key, values in self.timers.items()}
+
         stats = {
             key: _Summary(
                 number=len(values),
@@ -217,7 +242,7 @@ class TimeIt:
                 sum=sum(values),
                 children={},
             )
-            for key, values in self.timers.items()
+            for key, values in timers.items()
         }
 
         for key in sorted(stats, key=lambda x: len(x), reverse=True):

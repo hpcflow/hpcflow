@@ -3645,8 +3645,8 @@ class Action(JSONLike):
         for command in self.commands:
             yield from command.get_required_executables()
 
-    def compose_source(self, snip_path: Path) -> str:
-        """Generate the file contents of this source."""
+    def compose_source(self, snip_path: Path, *, debug: bool = False) -> str:
+        """Generate script source, omitting output persistence and IPC in debug mode."""
 
         script_name = snip_path.name
         with snip_path.open("rt") as fp:
@@ -3798,7 +3798,7 @@ class Action(JSONLike):
         # everything instrumented by the child TimeIt session:
         timed_parts = [py_redirected.rstrip(), py_invoke.rstrip()]
 
-        if py_outputs:
+        if py_outputs and not debug:
             timed_parts.append(py_outputs.rstrip())
 
         py_timed = "\n\n".join(timed_parts)
@@ -3826,6 +3826,8 @@ class Action(JSONLike):
                 
                 timeit.summarise_string()
             """).format(app_caps=app_caps)
+        if debug:
+            py_timing = ""
 
         # assemble __main__:
         py_main_body = "\n\n".join(
