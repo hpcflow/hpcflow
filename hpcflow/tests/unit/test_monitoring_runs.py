@@ -164,6 +164,7 @@ def test_real_workflow_runs_and_full_cli(tmp_path, store, force_array, monkeypat
         },
     }
     monkeypatch.setattr(hf.RunDirAppFiles, "take_snapshot", Mock(return_value=snapshot))
+    expected_host = hf.config.server_advertise_host or socket.gethostname()
     for i, run_id in enumerate(ids):
         wf._store.set_EAR_start(run_id, None, None)
         wf._store.set_EAR_end(run_id, 17 if i == 0 else 0, i != 0, True)
@@ -172,6 +173,7 @@ def test_real_workflow_runs_and_full_cli(tmp_path, store, force_array, monkeypat
     records = collect_runs(loaded, "error")
     assert len(records) == 1 and records[0].run_id == ids[0]
     assert records[0].exit_code == 17
+    assert records[0].host == expected_host
     expected_jobscript = next(
         job.index for job in sub.jobscripts if ids[0] in job.all_EAR_IDs
     )
@@ -223,7 +225,7 @@ def test_real_workflow_runs_and_full_cli(tmp_path, store, force_array, monkeypat
         env={"COLUMNS": "240"},
     )
     assert result.exit_code == 0, result.output
-    assert socket.gethostname() in result.output
+    assert expected_host in result.output
     assert "Duration" in result.output and "Array index" in result.output
     assert "1300" in result.output
     scheduler.assert_not_called()
