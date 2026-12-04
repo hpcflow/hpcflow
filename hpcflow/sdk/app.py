@@ -58,7 +58,8 @@ from hpcflow.sdk.utils.errors import get_with_index, StoredIndexError
 from .core.workflow import Workflow as _Workflow
 from .core.environment import Environment as Environment_cls
 from .core.errors import SecretExistsError, SecretNotFoundError
-from hpcflow.sdk.log import AppLog, TimeIt
+from hpcflow.sdk.log import AppLog
+from hpcflow.sdk.instrumentation import TimeIt
 from hpcflow.sdk.monitoring.app import MonitoringMixin
 from hpcflow.sdk.persistence.defaults import DEFAULT_STORE_FORMAT
 from hpcflow.sdk.persistence.base import TEMPLATE_COMP_TYPES
@@ -120,6 +121,7 @@ if TYPE_CHECKING:
         ElementGroup,
     )
     from .core.enums import ActionScopeType, InputSourceType, TaskSourceType
+    from .core.types import FollowSpec
     from .core.environment import (
         NumCores,
         Environment as _Environment,
@@ -176,6 +178,10 @@ if TYPE_CHECKING:
     from .submission.shells.base import VersionInfo
     from .core.json_like import JSONDocument
     from .compact_errors import CompactProblemFormatter
+    from .execution.jobscript_executor import JobscriptExecutor
+    from .execution.server import JobscriptServer
+    from .execution.client import JobscriptClient
+    from .execution.run_executor import RunExecutor
 
     # Complex types for SDK functions
     class _MakeWorkflow(Protocol):
@@ -266,7 +272,7 @@ if TYPE_CHECKING:
             status: bool = True,
             quiet: bool = False,
             timeit: bool = False,
-            follow: bool = False,
+            follow: FollowSpec = False,
             delete: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
@@ -302,7 +308,7 @@ if TYPE_CHECKING:
             status: bool = True,
             quiet: bool = False,
             timeit: bool = False,
-            follow: bool = False,
+            follow: FollowSpec = False,
             delete: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
@@ -320,7 +326,7 @@ if TYPE_CHECKING:
             tasks: list[int] | None = None,
             quiet: bool = False,
             timeit: bool = False,
-            follow: bool = False,
+            follow: FollowSpec = False,
             delete: bool = False,
         ) -> Mapping[int, Sequence[int]] | None: ...
 
@@ -1347,6 +1353,42 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         return self._get_app_core_class("RepeatsDescriptor")
 
     @property
+    def RunExecutor(self) -> type[RunExecutor]:
+        """
+        The :class:`RunExecutor` class.
+
+        :meta private:
+        """
+        return self._get_app_core_class("RunExecutor")
+
+    @property
+    def JobscriptExecutor(self) -> type[JobscriptExecutor]:
+        """
+        The :class:`JobscriptExecutor` class.
+
+        :meta private:
+        """
+        return self._get_app_core_class("JobscriptExecutor")
+
+    @property
+    def JobscriptServer(self) -> type[JobscriptServer]:
+        """
+        The :class:`JobscriptServer` class.
+
+        :meta private:
+        """
+        return self._get_app_core_class("JobscriptServer")
+
+    @property
+    def JobscriptClient(self) -> type[JobscriptClient]:
+        """
+        The :class:`JobscriptClient` class.
+
+        :meta private:
+        """
+        return self._get_app_core_class("JobscriptClient")
+
+    @property
     def make_workflow(self) -> _MakeWorkflow:
         """
         Generate a new workflow from a file or string containing a workflow
@@ -1564,9 +1606,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             such that they are run sequentially rather than in parallel.
         wait: bool
             If True, this command will block until the workflow execution is complete.
-        follow: bool
-            Follow direct jobscript stdout and stderr until completion. Implies `wait`.
-            Non-direct schedulers are not supported.
+        follow: bool | int | Literal["all"]
+            Follow jobscript stdout and stderr until completion. Implies `wait`. For job
+            arrays, specify the array index to follow, or "all", instead of True.
         delete: bool
             Permanently delete the workflow, without confirmation, after execution
             completes, regardless of success. Implies `wait`. Not deleted if waiting is
@@ -1665,9 +1707,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             such that they are run sequentially rather than in parallel.
         wait: bool
             If True, this command will block until the workflow execution is complete.
-        follow: bool
-            Follow direct jobscript stdout and stderr until completion. Implies `wait`.
-            Non-direct schedulers are not supported.
+        follow: bool | int | Literal["all"]
+            Follow jobscript stdout and stderr until completion. Implies `wait`. For job
+            arrays, specify the array index to follow, or "all", instead of True.
         delete: bool
             Permanently delete the workflow, without confirmation, after execution
             completes, regardless of success. Implies `wait`. Not deleted if waiting is
@@ -1864,17 +1906,6 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         The application log.
         """
         return self._log
-
-    @property
-    def timeit(self) -> bool:
-        """
-        Whether the timing analysis system is active.
-        """
-        return TimeIt.active
-
-    @timeit.setter
-    def timeit(self, value: bool):
-        TimeIt.active = bool(value)
 
     @property
     def template_components(self) -> TemplateComponents:
@@ -2124,6 +2155,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         The logger for job submission messages.
         """
         return self.logger.getChild("submission")
+
+    @property
+    def execution_logger(self) -> Logger:
+        """
+        The logger for job execution messages.
+        """
+        return self.logger.getChild("execution")
 
     @property
     def runtime_info_logger(self) -> Logger:
@@ -2412,13 +2450,14 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             variables={"app_name": self.name, "app_version": self.version},
             overrides=overrides,
         )
+        # configure logging from the newly loaded configuration.
         self.log.update_console_level(self.config.get("log_console_level"))
+        self.log.update_file_level(self.config.get("log_file_level"))
+        self.log.update_file_logger_levels(self.config.get("log_file_levels"))
         log_file_path = self.config.get("log_file_path")
         if log_file_path:
-            self.log.add_file_logger(
-                path=log_file_path,
-                level=self.config.get("log_file_level"),
-            )
+            self.log.add_file_logger(path=log_file_path)
+
         self.logger.info(f"Configuration loaded from: {self.config.config_file_path}")
         self._ensure_user_data_hostname_dir()
 
@@ -3157,7 +3196,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        follow: bool = False,
+        follow: FollowSpec = False,
         delete: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
@@ -3233,8 +3272,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         wait
             If True, this command will block until the workflow execution is complete.
         follow
-            Follow direct jobscript stdout and stderr until completion. Implies `wait`.
-            Non-direct schedulers are not supported.
+            Follow jobscript stdout and stderr until completion. Implies `wait`. For job
+            arrays, specify the array index to follow, or "all", instead of True.
         delete
             Permanently delete the workflow, without confirmation, after execution
             completes, regardless of success. Implies `wait`. Not deleted if waiting is
@@ -3477,7 +3516,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        follow: bool = False,
+        follow: FollowSpec = False,
         delete: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
@@ -3550,8 +3589,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         wait
             If True, this command will block until the workflow execution is complete.
         follow
-            Follow direct jobscript stdout and stderr until completion. Implies `wait`.
-            Non-direct schedulers are not supported.
+            Follow jobscript stdout and stderr until completion. Implies `wait`. For job
+            arrays, specify the array index to follow, or "all", instead of True.
         delete
             Permanently delete the workflow, without confirmation, after execution
             completes, regardless of success. Implies `wait`. Not deleted if waiting is
@@ -3635,7 +3674,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         tasks: list[int] | None = None,
         quiet: bool = False,
         timeit: bool = False,
-        follow: bool = False,
+        follow: FollowSpec = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]] | None:
         """
@@ -3663,8 +3702,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         wait:
             Whether to wait for the submission to complete.
         follow:
-            Follow direct jobscript stdout and stderr until completion. Implies `wait`.
-            Non-direct schedulers are not supported.
+            Follow jobscript stdout and stderr until completion. Implies `wait`. For job
+            arrays, specify the array index to follow, or "all", instead of True.
         delete:
             Permanently delete the workflow, without confirmation, after execution
             completes, regardless of success. Implies `wait`. Not deleted if waiting is

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, fields, replace
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from copy import deepcopy
 from queue import Queue
 from typing import TYPE_CHECKING
@@ -634,7 +635,10 @@ def _collect_selected(
             events.put(None)
 
     with ThreadPoolExecutor(max_workers=min(4, len(groups))) as executor:
-        futures = [executor.submit(read_group, records) for records in groups.values()]
+        futures = [
+            executor.submit(copy_context().run, read_group, records)
+            for records in groups.values()
+        ]
         unfinished = len(futures)
         while unfinished:
             event = events.get()

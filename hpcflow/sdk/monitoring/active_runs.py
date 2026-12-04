@@ -151,9 +151,9 @@ def _atomic_file(path: Path, data: dict) -> None:
 def execution_plans(job: Jobscript) -> dict[int, tuple[int, ...]]:
     """Follow generated loop order rather than numeric run-ID order.
 
-    Array items execute one column in action order. Serial shell jobs execute
-    block/element/action; combined Python jobs execute block/action/element.
-    Missing -1 slots are omitted; ambiguous repeated IDs disable this optimization.
+    Array items execute one column in action order. Other jobs execute in
+    block/action/element order. Missing -1 slots are omitted; ambiguous repeated IDs
+    disable this optimization.
     """
     arrays = [block.EAR_ID for block in job.blocks]
     if any(array.ndim != 2 for array in arrays):
@@ -166,14 +166,8 @@ def execution_plans(job: Jobscript) -> dict[int, tuple[int, ...]]:
             for column in range(arrays[0].shape[1])
         }
     else:
-        combined = getattr(getattr(job, "resources", None), "combine_scripts", False)
         plans = {
-            0: tuple(
-                int(value)
-                for array in arrays
-                for value in (array if combined else array.T).flat
-                if value >= 0
-            )
+            0: tuple(int(value) for array in arrays for value in array.flat if value >= 0)
         }
     if any(len(set(ids)) != len(ids) for ids in plans.values()):
         raise ValueError("Repeated IDs in execution plan")
@@ -310,18 +304,27 @@ class ActiveRunTracker:
     @classmethod
     @TimeIt.decorator
     def for_workflow(
-        cls, workflow: Workflow, submission: int, jobscript: int
+        cls,
+        workflow: Workflow,
+        submission: int,
+        jobscript: int,
+        *,
+        array_idx: int | None = None,
     ) -> ActiveRunTracker | None:
         """Resolve a scheduler array item, or item zero for a direct/serial job."""
         if not tracking_enabled(str(workflow.path), workflow.id_, submission):
             return None
         try:
             job = workflow.submissions[submission].jobscripts[jobscript]
-            value = os.environ.get(f"{workflow._app.package_name.upper()}_JS_ELEM_IDX")
             if job.is_array:
-                if value is None:
-                    return None
-                item = int(value)
+                if array_idx is None:
+                    value = os.environ.get(
+                        f"{workflow._app.package_name.upper()}_JS_ELEM_IDX"
+                    )
+                    if value is None:
+                        return None
+                    array_idx = int(value)
+                item = array_idx
             else:
                 item = 0
             return cls(workflow, submission, jobscript, item) if item >= 0 else None

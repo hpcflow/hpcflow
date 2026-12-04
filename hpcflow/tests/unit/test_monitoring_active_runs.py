@@ -5,13 +5,19 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pytest
 
 from hpcflow.sdk.core.enums import EARStatus
 from hpcflow.sdk.core.skip_reason import SkipReason
+from hpcflow.sdk.execution.jobscript_executor import (
+    FinalizedRun,
+    JobscriptAction,
+    JobscriptRun,
+    JobscriptRunResult,
+)
 from hpcflow.sdk.monitoring import active_runs
 from hpcflow.sdk.monitoring.active_runs import (
     ActiveRunTracker,
@@ -160,6 +166,43 @@ def test_skip_notifications_override_unvisited_and_queued_inference(source):
     workflow.get_EARs_from_IDs.assert_called_once_with([1])
 
 
+@pytest.mark.asyncio
+async def test_jobscript_finalization_notifies_future_skips(
+    source, tmp_path, monkeypatch
+):
+    from hpcflow.app import app as hf
+
+    record, workflow, states, tracker = source
+    workflow._store.cached_load = nullcontext
+    workflow._store.set_run_ends = Mock()
+    workflow.batch_update = nullcontext
+    workflow._clean_up_execute_dirs = Mock()
+    executor = hf.JobscriptExecutor.__new__(hf.JobscriptExecutor)
+    executor.workflow = workflow
+    executor.runs = {1: Mock()}
+    js_run = JobscriptRun(0, 1, tmp_path / "run.std", None)
+    finalized = FinalizedRun(1, None, 1, False)
+    monkeypatch.setattr(
+        executor,
+        "_finalize_run",
+        Mock(return_value=(finalized, {4: SkipReason.UPSTREAM_FAILURE.value})),
+    )
+    wait_state = Mock()
+    wait_state.complete.return_value = ()
+    monkeypatch.setattr(
+        hf.JobscriptExecutor, "run_wait_state", property(lambda _: wait_state)
+    )
+    monkeypatch.setattr(executor, "_notify_waiters", AsyncMock())
+
+    with tracker.context():
+        await executor._finish_action(
+            JobscriptAction(0, 0, (0, 0, 0), (js_run,)),
+            (JobscriptRunResult(js_run, 1),),
+        )
+
+    assert active_runs.read_changed_runs(str(workflow.path), workflow.id_, 0) == {4}
+
+
 def test_plan_is_immutable_and_cursor_survives_idle_gaps(source):
     record, workflow, states, tracker = source
     plan = tracker.plan.read_bytes()
@@ -214,11 +257,11 @@ def test_nonarray_item_zero_uses_a_sequential_plan(source, monkeypatch):
     active_runs.enable_tracking(workflow, 0)
     monkeypatch.setenv("HPCFLOW_JS_ELEM_IDX", "99")
     tracker = ActiveRunTracker.for_workflow(workflow, 0, 0)
-    assert tracker.run_ids == tuple(range(12))
+    assert tracker.run_ids == (0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11)
     tracker.start([0])
     tracker.finish([0])
-    tracker.start([1])
-    assert activity(workflow).active == 1
+    tracker.start([6])
+    assert activity(workflow).active == 6
     tracker.clear()
     assert activity(workflow).active is None
     assert activity(workflow).cursor == 1
@@ -268,7 +311,11 @@ def test_out_of_order_or_concurrent_starts_force_fallback(source, starts):
     assert select_states(record, read_cache(record)).unresolved == list(range(1, 6))
 
 
-def test_real_workflow_execution_wrapper_tracks_and_cleans_up(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force_array", [False, True])
+async def test_jobscript_executor_tracks_and_cleans_up(
+    tmp_path, monkeypatch, force_array
+):
     from hpcflow.app import app as hf
 
     workflow = hf.Workflow.from_template_data(
@@ -278,48 +325,33 @@ def test_real_workflow_execution_wrapper_tracks_and_cleans_up(tmp_path, monkeypa
             hf.Task(schema=hf.task_schemas.test_t1_conditional_OS, inputs={"p1": 100})
         ],
     )
-    submission = workflow.add_submission(status=False)
+    submission = workflow.add_submission(status=False, force_array=force_array)
     job = submission.jobscripts[0]
     run_id = int(job.all_EAR_IDs[0])
+    array_idx = 0 if force_array else None
+    executor = hf.JobscriptExecutor(workflow, 0, job.index, array_idx=array_idx)
+    monkeypatch.delenv("HPCFLOW_JS_ELEM_IDX", raising=False)
 
-    def execute(self, submission_idx, block_act_key, run_ID):
+    async def execute(*, action, js_run):
         assert (
-            read_activity(str(self.path), self.id_, submission_idx, job.index, 0).active
-            == run_ID
+            read_activity(str(workflow.path), workflow.id_, 0, job.index, 0).active
+            == js_run.run_id
         )
-        self.set_EAR_skip({run_ID: SkipReason.TASK_CONDITION_NOT_MET})
+        workflow.set_EAR_skip({run_id: SkipReason.TASK_CONDITION_NOT_MET})
         raise RuntimeError("execution failure")
 
-    monkeypatch.setattr(type(workflow), "_execute_run", execute)
+    async def noop():
+        pass
+
+    monkeypatch.setattr(executor, "_execute_run", execute)
+    monkeypatch.setattr(executor, "_start_server", noop)
+    monkeypatch.setattr(executor, "_cleanup", noop)
     with pytest.raises(RuntimeError, match="execution failure"):
-        workflow.execute_run(0, (job.index, 0, 0), run_id)
+        await executor._execute()
     snapshot = read_activity(str(workflow.path), workflow.id_, 0, job.index, 0)
     assert snapshot.active is None and snapshot.cursor == 0
     assert active_runs.read_changed_runs(str(workflow.path), workflow.id_, 0) == set()
     assert workflow.get_EAR_skipped(run_id) == SkipReason.TASK_CONDITION_NOT_MET.value
-
-
-def test_generated_combined_script_contains_tracking_and_compiles(tmp_path, monkeypatch):
-    from hpcflow.app import app as hf
-
-    workflow = hf.Workflow.from_template_data(
-        template_name="active-combined",
-        path=tmp_path,
-        tasks=[
-            hf.Task(schema=hf.task_schemas.test_t1_conditional_OS, inputs={"p1": 100})
-        ],
-    )
-    job = workflow.add_submission(status=False).jobscripts[0]
-    monkeypatch.setattr(
-        job, "_resources", SimpleNamespace(combine_scripts=True, write_app_logs=False)
-    )
-    snippet = tmp_path / "snippet.py"
-    snippet.write_text("def snippet(*args, **kwargs):\n    return {}\n")
-    script, *_ = job.compose_combined_script([[("action", snippet, False)]])
-    compile(script, "combined.py", "exec")
-    assert "monitoring_tracker.start(" in script
-    assert "monitoring_tracker.finish(" in script
-    assert "monitoring_stack.callback(monitoring_tracker.clear)" in script
 
 
 def test_large_item_reads_its_marker_once_for_many_future_runs(source, monkeypatch):
@@ -374,7 +406,7 @@ def test_cursor_uses_explicit_order_not_sorted_run_ids(source):
     assert snapshot.is_future(20)
 
 
-def test_execution_plan_matches_shell_combined_and_array_loop_order():
+def test_execution_plan_matches_jobscript_executor_loop_order():
     from hpcflow.sdk.monitoring.active_runs import execution_plans
 
     job = SimpleNamespace(
@@ -385,8 +417,6 @@ def test_execution_plan_matches_shell_combined_and_array_loop_order():
             SimpleNamespace(EAR_ID=np.array([[90, 80]])),
         ],
     )
-    assert execution_plans(job) == {0: (30, 10, 20, 11, 12, 90, 80)}
-    job.resources.combine_scripts = True
     assert execution_plans(job) == {0: (30, 11, 10, 20, 12, 90, 80)}
     job.is_array = True
     job.blocks = job.blocks[:1]

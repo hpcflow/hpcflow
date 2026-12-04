@@ -264,7 +264,7 @@ def prepare_debug_run(
         "RUN_STD_PATH": str(directory / "app_std.txt"),
         "RUN_LOG_PATH": str(directory / "app.log"),
         "LOG_PATH": str(directory / "app.log"),
-        "TIMEIT": "False",
+        "TIMEIT": "0",
         "JS_FUNCS_PATH": str(directory / f"functions{shell.JS_EXT}"),
     }
     for name in ("num_threads", "num_cores", "num_MPI_ranks"):

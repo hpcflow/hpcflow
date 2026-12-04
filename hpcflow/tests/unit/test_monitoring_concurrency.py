@@ -1,7 +1,7 @@
 """Workflow readers are bounded, isolated, and publish ready rows on the caller."""
 
-from collections import defaultdict
-from threading import Barrier, Event, Lock, get_ident, local
+from contextlib import nullcontext
+from threading import Barrier, Event, Lock, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,11 +16,7 @@ from hpcflow.sdk.monitoring.models import ActionSummary, SubmissionRecord
 def test_parallel_collection_streams_rows_with_at_most_four_workers(
     tmp_path, monkeypatch, profiling
 ):
-    monkeypatch.setattr(TimeIt, "active", profiling)
-    monkeypatch.setattr(TimeIt, "timers", defaultdict(list))
-    monkeypatch.setattr(TimeIt, "_worker_traces", local())
-    for name in ("trace", "trace_idx", "trace_prev", "trace_idx_prev"):
-        monkeypatch.setattr(TimeIt, name, [])
+    session = TimeIt()
     caller = get_ident()
     rows = [
         SubmissionRecord(
@@ -116,7 +112,8 @@ def test_parallel_collection_streams_rows_with_at_most_four_workers(
         assert get_ident() == caller
         messages.append(message)
 
-    result = status.collect(app, max_recent=3, progress=progress, on_update=update)
+    with session.activate() if profiling else nullcontext():
+        result = status.collect(app, max_recent=3, progress=progress, on_update=update)
     assert result == rows
     assert peak == 4
     assert updates == [7, 7, 6, 5, 4, 3, 2, 1, 0]
@@ -125,11 +122,11 @@ def test_parallel_collection_streams_rows_with_at_most_four_workers(
     registry.update.assert_called_once()
     assert [row.workflow_name for row in result] == [f"ready-{i}" for i in range(7)]
     if profiling:
-        assert len(TimeIt.timers[("collect",)]) == 1
-        assert len(TimeIt.timers[("_collect_selected.<locals>.read_group",)]) == 6
-        assert not TimeIt.trace
+        assert len(session.timers[("collect",)]) == 1
+        assert len(session.timers[("_collect_selected.<locals>.read_group",)]) == 6
+        assert not session.trace
     else:
-        assert not TimeIt.timers
+        assert not session.timers
 
 
 def test_parallel_read_failure_preserves_other_rows(tmp_path, monkeypatch):

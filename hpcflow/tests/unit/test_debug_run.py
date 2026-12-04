@@ -50,7 +50,7 @@ def test_select_first_failed(state, activity, selected: bool) -> None:
             select_debug_run(workflow, None, True)
 
 
-def _workflow(tmp_path: Path, combine: bool = False) -> Workflow:
+def _workflow(tmp_path: Path) -> Workflow:
     task = hf.Task(
         schema=[
             hf.TaskSchema(
@@ -75,7 +75,6 @@ def _workflow(tmp_path: Path, combine: bool = False) -> Workflow:
         tasks=[task],
         template_name="debug",
         path=tmp_path,
-        resources={"any": {"combine_scripts": combine}},
     )
     workflow.add_submission()
     return workflow
@@ -91,13 +90,11 @@ def _snapshot(workflow: Workflow) -> dict[Path, tuple[int, bytes]]:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("combine", "fail"), [(False, False), (True, False), (False, True)]
-)
+@pytest.mark.parametrize("fail", [False, True])
 def test_debug_executes_edited_script_without_persistence(
-    tmp_path: Path, combine: bool, fail: bool
+    tmp_path: Path, fail: bool
 ) -> None:
-    workflow = _workflow(tmp_path, combine)
+    workflow = _workflow(tmp_path)
     run = workflow.get_EARs_from_IDs([0])[0]
     original_dir = run.prepare_directory()
     assert original_dir is not None

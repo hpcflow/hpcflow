@@ -1,8 +1,8 @@
 """Profiling preserves nested calls while monitoring workers overlap."""
 
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, local
+from contextvars import copy_context
+from threading import Barrier
 
 import pytest
 
@@ -10,12 +10,10 @@ from hpcflow.sdk.log import TimeIt
 
 
 @pytest.fixture
-def profiling(monkeypatch):
-    monkeypatch.setattr(TimeIt, "active", True)
-    monkeypatch.setattr(TimeIt, "timers", defaultdict(list))
-    for name in ("trace", "trace_idx", "trace_prev", "trace_idx_prev"):
-        monkeypatch.setattr(TimeIt, name, [])
-    monkeypatch.setattr(TimeIt, "_worker_traces", local())
+def profiling():
+    session = TimeIt()
+    with session.activate():
+        yield session
 
 
 def test_overlapping_workers_have_independent_nested_timings(profiling):
@@ -33,18 +31,21 @@ def test_overlapping_workers_have_independent_nested_timings(profiling):
 
     with TimeIt("main"):
         with ThreadPoolExecutor(max_workers=4) as executor:
-            assert list(executor.map(worker, range(4))) == [42] * 4
-        assert TimeIt.trace == ["main"]
+            futures = [
+                executor.submit(copy_context().run, worker, index) for index in range(4)
+            ]
+            assert [future.result() for future in futures] == [42] * 4
+        assert profiling.trace == ["main"]
 
-    assert TimeIt.trace == []
-    assert TimeIt.trace_idx == []
-    assert len(TimeIt.timers[(worker.__qualname__,)]) == 4
-    assert len(TimeIt.timers[("main",)]) == 1
+    assert profiling.trace == []
+    assert profiling.trace_idx == []
+    assert len(profiling.timers[(worker.__qualname__,)]) == 4
+    assert len(profiling.timers[("main",)]) == 1
     for index in range(4):
         key = (worker.__qualname__, f"worker-{index}")
-        assert len(TimeIt.timers[key]) == 1
-        assert len(TimeIt.timers[(*key, leaf.__qualname__)]) == 1
-    assert len(TimeIt.timers) == 10
+        assert len(profiling.timers[key]) == 1
+        assert len(profiling.timers[(*key, leaf.__qualname__)]) == 1
+    assert len(profiling.timers) == 10
 
 
 def test_exception_restores_context_and_decorated_nesting(profiling):
@@ -60,20 +61,20 @@ def test_exception_restores_context_and_decorated_nesting(profiling):
     with TimeIt("parent"):
         with pytest.raises(OSError, match="unreadable"):
             failing()
-        assert TimeIt.trace == ["parent"]
+        assert profiling.trace == ["parent"]
         assert successful() == 1
-    assert set(TimeIt.timers) == {
+    assert set(profiling.timers) == {
         ("parent",),
         ("parent", failing.__qualname__),
         ("parent", failing.__qualname__, "disk read"),
         ("parent", successful.__qualname__),
     }
-    assert TimeIt.trace == []
-    assert TimeIt.trace_idx == []
+    assert profiling.trace == []
+    assert profiling.trace_idx == []
 
 
-def test_disabled_profiling_does_not_collect_timings(profiling, monkeypatch):
-    monkeypatch.setattr(TimeIt, "active", False)
+def test_disabled_profiling_does_not_collect_timings():
+    session = TimeIt()
 
     @TimeIt.decorator
     def read():
@@ -81,5 +82,5 @@ def test_disabled_profiling_does_not_collect_timings(profiling, monkeypatch):
             return 1
 
     assert read() == 1
-    assert not TimeIt.timers
-    assert not TimeIt.trace
+    assert not session.timers
+    assert not session.trace
