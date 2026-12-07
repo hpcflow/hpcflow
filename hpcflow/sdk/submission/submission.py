@@ -869,6 +869,7 @@ class Submission(JSONLike):
                                 env_spec=env_spec,
                                 act_idx=idx,
                                 ret_specifiers=True,
+                                script_base_dir=self.workflow.template.script_base_dir,
                             )
                             script_hash = action.get_script_determinant_hash(specs)
                             script_path = self.scripts_path / name
@@ -905,6 +906,7 @@ class Submission(JSONLike):
                         ret_specifiers=False,
                         include_suffix=False,
                         specs_suffix_delim="_",  # can't use "." in function name
+                        script_base_dir=self.workflow.template.script_base_dir,
                     )
                     combined_script_data[js_idx][block_idx].append(
                         (func_name, snip_path, action.requires_dir)
