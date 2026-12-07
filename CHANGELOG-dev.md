@@ -1,4 +1,18 @@
 
+<a name="v0.5.0a3"></a>
+## [v0.5.0a3](https://github.com/hpcflow/hpcflow/compare/v0.5.0a2...v0.5.0a3) - 2026.12.07
+
+### 🐛 Bug Fixes
+
+* trigger releases from accepted branch pushes
+* resolve local snippets relative to workflow templates
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group across 1 directory with 6 updates
+
+
 <a name="v0.5.0a2"></a>
 ## [v0.5.0a2](https://github.com/hpcflow/hpcflow/compare/v0.5.0a1...v0.5.0a2) - 2026.11.24
 
