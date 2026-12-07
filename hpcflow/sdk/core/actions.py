@@ -2824,6 +2824,7 @@ class Action(JSONLike):
         ret_specifiers: Literal[False] = False,
         include_suffix: bool = True,
         specs_suffix_delim: str = ".",
+        script_base_dir: Path | None = None,
     ) -> tuple[str, Path]: ...
 
     @overload
@@ -2834,6 +2835,7 @@ class Action(JSONLike):
         ret_specifiers: Literal[True],
         include_suffix: bool = True,
         specs_suffix_delim: str = ".",
+        script_base_dir: Path | None = None,
     ) -> tuple[str, Path, dict]: ...
 
     def get_script_artifact_name(
@@ -2843,6 +2845,7 @@ class Action(JSONLike):
         ret_specifiers: bool = False,
         include_suffix: bool = True,
         specs_suffix_delim: str = ".",
+        script_base_dir: Path | None = None,
     ) -> tuple[str, Path] | tuple[str, Path, dict]:
         """Return the script name that is used when writing the script to the artifacts
         directory within the workflow.
@@ -2854,6 +2857,7 @@ class Action(JSONLike):
             self.script,
             env_spec,
             ret_specifiers=True,
+            base_dir=script_base_dir,
         )
         assert snip_path_specs
         snip_path, specifiers = snip_path_specs
@@ -2952,6 +2956,7 @@ class Action(JSONLike):
         env_spec: Mapping[str, Any] | None = None,
         *,
         ret_specifiers: Literal[True],
+        base_dir: Path | None = None,
     ) -> tuple[Path, dict[str, Any]] | None: ...
 
     @classmethod
@@ -2962,6 +2967,7 @@ class Action(JSONLike):
         env_spec: Mapping[str, Any] | None = None,
         *,
         ret_specifiers: Literal[False] = False,
+        base_dir: Path | None = None,
     ) -> Path | None: ...
 
     @classmethod
@@ -2971,6 +2977,7 @@ class Action(JSONLike):
         env_spec: Mapping[str, Any] | None = None,
         *,
         ret_specifiers: bool = False,
+        base_dir: Path | None = None,
     ) -> Path | tuple[Path, dict[str, Any]] | None:
         """Return the specified snippet `script` path, or None if there is no snippet.
 
@@ -2996,7 +3003,13 @@ class Action(JSONLike):
             assert isinstance(path_, str)
             path_str = path_
 
-        path = Path(cls._app.scripts.get(path_str, path_str))
+        if path_str in cls._app.scripts:
+            # Built-in script names keep their established precedence.
+            path = Path(cls._app.scripts[path_str])
+        else:
+            path = Path(path_str)
+            if not path.is_absolute() and base_dir is not None:
+                path = base_dir / path
 
         if ret_specifiers:
             return path, specifiers

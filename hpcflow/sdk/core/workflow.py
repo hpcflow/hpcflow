@@ -419,6 +419,17 @@ class WorkflowTemplate(JSONLike):
         return dct
 
     @property
+    def script_base_dir(self) -> Path | None:
+        """Base directory for relative snippets in a local template file.
+
+        Templates created from strings or remote URLs retain their existing
+        snippet lookup behavior.
+        """
+        if not self.source_file or "://" in self.source_file:
+            return None
+        return Path(self.source_file).parent
+
+    @property
     def _inputs(self) -> dict[str, InputValue]:
         assert isinstance(self.inputs, list)
         return {inp.normalised_inputs_path: inp for inp in self.inputs}
@@ -873,7 +884,11 @@ class WorkflowTemplate(JSONLike):
         used_variables: dict[str, str] = {}
         data = read_YAML_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
-        data["source_file"] = str(path)
+        data["source_file"] = (
+            None
+            if path is None
+            else (str(path) if "://" in str(path) else str(Path(path).resolve()))
+        )
         return cls._from_data(
             data,
             updates=updates,
@@ -959,7 +974,11 @@ class WorkflowTemplate(JSONLike):
         used_variables: dict[str, str] = {}
         data = read_JSON_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
-        data["source_file"] = str(path)
+        data["source_file"] = (
+            None
+            if path is None
+            else (str(path) if "://" in str(path) else str(Path(path).resolve()))
+        )
         return cls._from_data(
             data,
             updates=updates,
