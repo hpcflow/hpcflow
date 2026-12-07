@@ -2447,6 +2447,64 @@ def _make_env_CLI(app: BaseApp):
             replace=replace,
         )
 
+    @env.group("check")
+    def check_env():
+        """Verify execution using configured environments on this machine."""
+
+    @check_env.command("python")
+    @click.option("-n", "--name", default="python_env", show_default=True)
+    @click.option("-s", "--specifier", nargs=2, multiple=True)
+    @click.option("--shell", type=click.Choice(["bash", "powershell"]))
+    @click.option(
+        "--import",
+        "modules",
+        multiple=True,
+        help="An additional Python module to import.",
+    )
+    @click.option(
+        "--timeout",
+        type=click.FloatRange(min=0, min_open=True),
+        default=30,
+        show_default=True,
+    )
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def check_python(name, specifier, shell, modules, timeout, as_json):
+        """Check Python and application imports through the environment's shell.
+
+        Runs the configured setup commands locally; no batch job is submitted.
+        """
+        from dataclasses import asdict
+        from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
+
+        if len({key for key, _ in specifier}) != len(specifier):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        try:
+            result = app.check_python_env(
+                name,
+                specifiers=dict(specifier),
+                shell=shell,
+                modules=modules,
+                timeout=timeout,
+            )
+        except (PythonEnvironmentCheckError, ValueError, KeyError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(json.dumps(asdict(result)))
+        else:
+            click.echo(
+                f"Python environment {result.environment!r} passed (local {result.shell})."
+            )
+            click.echo(f"Python {result.python_version}: {result.python_executable}")
+            if result.source:
+                click.echo(f"Environment definition: {result.source}")
+            click.echo(
+                f"{app.name} {result.application_version}: {result.application_path}"
+            )
+            if result.imports:
+                click.echo("Additional imports: " + ", ".join(result.imports))
+
     return env, setup_env
 
 
