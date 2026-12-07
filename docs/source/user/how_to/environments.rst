@@ -5,6 +5,22 @@
 
     Actions within {{ app_package_name }} task schemas can declare dependencies on particular {{ app_package_name }} environments. For a task schema to be used within a runnable workflow, these environments must be defined on the user's machine (e.g. in a YAML file, that is pointed to in the app configuration via the ``environment_sources`` key).
 
+    Set up local Python execution
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    After activating the Python environment containing {{ app_name }}, run:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env setup python
+
+    This saves a ``python_env`` definition using the current interpreter and
+    automatically registers its environment source file. Running the command again
+    with the same setup, executables and secret names succeeds without rewriting
+    the saved definition. If settings differ, the command fails and preserves the
+    existing definition; use ``--replace`` to accept the new settings explicitly.
+    All requested names are checked for conflicts before any are saved.
+
     Importing environment recipes
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

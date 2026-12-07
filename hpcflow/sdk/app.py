@@ -4276,7 +4276,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         replace
             Applicable only if `save` is True. If True, replace an existing environment
             with the same name and specifiers with the new one. If False and an existing
-            environment exists, an exception will be raised.
+            environment differs, an exception will be raised. An identical environment
+            is left unchanged and repeated setup succeeds.
         """
         if not python_env and not names:
             raise ValueError("No Python environments to set up!")
@@ -4308,13 +4309,56 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 )
             )
         if save:
+            unchanged = set()
+            if not replace:
+                # Check every requested environment before writing any of them.
+                # Environment equality ignores secrets, so compare those explicitly.
+                for env in environments:
+                    existing = next(
+                        (
+                            item
+                            for item in self.envs
+                            if item.name == env.name and item.specifiers == env.specifiers
+                        ),
+                        None,
+                    )
+                    if existing is not None:
+                        explicit_destination = env_source_file
+                        if (
+                            explicit_destination is None
+                            and file_name != Environment_cls.DEFAULT_CONFIGURED_ENVS_FILE
+                        ):
+                            explicit_destination = (
+                                self.config.config_directory / file_name
+                            )
+                        different_destination = explicit_destination is not None and (
+                            not isinstance(existing.source_file, Path)
+                            or existing.source_file.resolve()
+                            != explicit_destination.resolve()
+                        )
+                        if (
+                            existing != env
+                            or existing.secrets != env.secrets
+                            or different_destination
+                        ):
+                            raise EnvironmentAlreadyExists(env)
+                        unchanged.add(env.name)
             for env in environments:
+                if env.name in unchanged:
+                    print(
+                        f"Environment {env.name!r} is already configured; no changes made."
+                    )
+                    continue
                 self.save_env(
                     env,
                     env_source_file=env_source_file,
                     file_name=file_name,
                     replace=replace,
                 )
+            if any(env.name not in unchanged for env in environments):
+                # Replacing a definition in an already registered source does not
+                # change environment_sources, so its normal reload callback won't run.
+                self._load_template_components("environments")
         return environments
 
     def _get_envs_table(self, include_source: bool = True) -> Table:
