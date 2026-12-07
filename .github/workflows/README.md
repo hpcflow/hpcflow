@@ -18,9 +18,7 @@ finish. Merge the shared implementation before deploying these callers.
 
 Releases use pushes to protected `develop` and `main`. The shared workflow checks
 the exact commit's merged PR, preserves `[skip release]`, and builds from a fixed
-release commit. Direct and generated bot pushes do not release. Merge the shared
-implementation first, then the template/callers on both release branches. Normal
-reruns remain disabled; the existing manual recovery workflow is unchanged.
+release commit. Direct and generated bot pushes do not release.
 
 ## Recovering an unpublished stable release
 
