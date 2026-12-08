@@ -33,7 +33,9 @@ datas = (
         excludes=("**/__pycache__",),
     )
     + collect_data_files("hpcflow.data.template_components")
-    + collect_data_files("hpcflow.data.workflows")
+    + collect_data_files(
+        "hpcflow.data.workflows", include_py_files=True, excludes=("**/__pycache__",)
+    )
     + collect_data_files(
         "hpcflow.tests", include_py_files=True, excludes=("**/__pycache__",)
     )
