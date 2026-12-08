@@ -5,6 +5,29 @@
 
     Actions within {{ app_package_name }} task schemas can declare dependencies on particular {{ app_package_name }} environments. For a task schema to be used within a runnable workflow, these environments must be defined on the user's machine (e.g. in a YAML file, that is pointed to in the app configuration via the ``environment_sources`` key).
 
+    Verify local Python execution
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    After configuring an environment, check it through its actual setup commands
+    and ``python_script`` executable:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env check python
+        {{ app_package_name }} env check python --name my_python_env --import numpy
+
+    The check runs locally in the configured Bash or PowerShell shell. It reports
+    the interpreter, application location and version, and verifies that both the
+    application and hpcflow versions match the submitting installation. Additional
+    ``--import`` options check required Python modules. Failed checks return a
+    nonzero exit status. ``--timeout`` bounds execution, and ``--json`` returns a
+    machine-readable success report.
+
+    The configured environment's setup commands are executed, just as for a
+    workflow. No workflow or batch job is submitted and saved configuration is
+    unchanged. This checks the current machine; it does not establish availability
+    on compute nodes or validate external solvers.
+
     Importing environment recipes
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

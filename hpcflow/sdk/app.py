@@ -77,6 +77,7 @@ from hpcflow.sdk.core.errors import (
 from hpcflow.sdk.core.warnings import DeprecationWarning_, batch_warnings
 
 if TYPE_CHECKING:
+    from .environment_checks import PythonEnvironmentCheck
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from logging import Logger
     from types import ModuleType
@@ -4316,6 +4317,32 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                     replace=replace,
                 )
         return environments
+
+    def check_python_env(
+        self,
+        name: str = "python_env",
+        *,
+        specifiers: Mapping[str, str] | None = None,
+        shell: str | None = None,
+        modules: Sequence[str] = (),
+        timeout: float = 30,
+    ) -> PythonEnvironmentCheck:
+        """Verify local Python execution through a configured environment.
+
+        Executes the environment's setup commands and serial python_script
+        executable, then checks application versions and optional module imports.
+        Does not submit a job or change saved configuration.
+        """
+        from hpcflow.sdk.environment_checks import check_python_environment
+
+        return check_python_environment(
+            self,
+            name,
+            specifiers=specifiers,
+            shell=shell,
+            modules=modules,
+            timeout=timeout,
+        )
 
     def _get_envs_table(self, include_source: bool = True) -> Table:
         """Generate a Rich table that shows details of all environments."""
