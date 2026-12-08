@@ -1,4 +1,12 @@
 
+<a name="v0.5.0a6"></a>
+## [v0.5.0a6](https://github.com/hpcflow/hpcflow/compare/v0.5.0a5...v0.5.0a6) - 2026.12.08
+
+### ✨ Features
+
+* support directory demos and display workflow output tables
+
+
 <a name="v0.5.0a5"></a>
 ## [v0.5.0a5](https://github.com/hpcflow/hpcflow/compare/v0.5.0a4...v0.5.0a5) - 2026.12.08
 
