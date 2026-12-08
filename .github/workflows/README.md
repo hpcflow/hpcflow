@@ -14,6 +14,12 @@ the shared workflow deletes it after the build, including on failure. Releases
 reuse their existing cache and delete it after all executable and docs consumers
 finish. Merge the shared implementation before deploying these callers.
 
+## Release trigger
+
+Releases use pushes to protected `develop` and `main`. The shared workflow checks
+the exact commit's merged PR, preserves `[skip release]`, and builds from a fixed
+release commit. Direct and generated bot pushes do not release.
+
 ## Recovering an unpublished stable release
 
 The manually maintained `release-recovery.yml.in` template and its generated
