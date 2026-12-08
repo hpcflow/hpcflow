@@ -18,12 +18,27 @@ from hpcflow.sdk.environment_checks import (
 from hpcflow.sdk.submission.shells import DEFAULT_SHELL_NAMES
 
 
-@pytest.fixture
-def probe_python():
+def _find_probe_python():
     # A frozen application's sys.executable is its CLI bootloader, not Python.
     # These tests exercise a configured external interpreter, as real workflows do.
     if not hf.run_time_info.is_frozen:
         return sys.executable
+    # The release builds with Poetry, but launches the binary outside `poetry run`.
+    # PATH can therefore refer to the system Python rather than the build's SDK.
+    relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    prefixes = [Path(hf.run_time_info.working_dir) / ".venv"]
+    prefixes.extend(
+        Path(os.environ[key])
+        for key in ("VIRTUAL_ENV", "CONDA_PREFIX")
+        if os.environ.get(key)
+    )
+    for prefix in prefixes:
+        executable = prefix / relative
+        if (
+            executable.is_file()
+            and executable.resolve() != Path(sys.executable).resolve()
+        ):
+            return str(executable)
     for name in ("python", "python3"):
         executable = shutil.which(name)
         if executable and Path(executable).resolve() != Path(sys.executable).resolve():
@@ -31,6 +46,40 @@ def probe_python():
     pytest.skip(
         "Python environment execution tests require an external Python interpreter"
     )
+
+
+@pytest.fixture
+def probe_python():
+    return _find_probe_python()
+
+
+def test_frozen_probe_prefers_build_environment_over_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf.run_time_info, "is_frozen", True)
+    monkeypatch.setattr(hf.run_time_info, "working_dir", str(tmp_path))
+    relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    python = tmp_path / ".venv" / relative
+    python.parent.mkdir(parents=True)
+    python.touch()
+    system_python = Mock(return_value="/system/python-without-hpcflow")
+    monkeypatch.setattr(shutil, "which", system_python)
+    assert _find_probe_python() == str(python)
+    system_python.assert_not_called()
+
+
+def test_frozen_probe_accepts_active_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(hf.run_time_info, "is_frozen", True)
+    monkeypatch.setattr(hf.run_time_info, "working_dir", str(tmp_path))
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "active"))
+    relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    python = tmp_path / "active" / relative
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert _find_probe_python() == str(python)
+
+
+def test_source_probe_uses_current_interpreter(monkeypatch):
+    monkeypatch.setattr(hf.run_time_info, "is_frozen", False)
+    assert _find_probe_python() == sys.executable
 
 
 @pytest.fixture
