@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -17,26 +16,16 @@ from hpcflow.sdk.environment_checks import (
 )
 from hpcflow.sdk.submission.shells import DEFAULT_SHELL_NAMES
 
-
-@pytest.fixture
-def probe_python():
-    # A frozen application's sys.executable is its CLI bootloader, not Python.
-    # These tests exercise a configured external interpreter, as real workflows do.
-    if not hf.run_time_info.is_frozen:
-        return sys.executable
-    for name in ("python", "python3"):
-        executable = shutil.which(name)
-        if executable and Path(executable).resolve() != Path(sys.executable).resolve():
-            return executable
-    pytest.skip(
-        "Python environment execution tests require an external Python interpreter"
-    )
+requires_python_installation = pytest.mark.skipif(
+    hf.run_time_info.is_frozen,
+    reason="Requires an installed Python SDK, which the frozen executable does not provide",
+)
 
 
 @pytest.fixture
-def check_environment(monkeypatch, modifiable_config, probe_python):
+def check_environment(monkeypatch, modifiable_config):
     shell = DEFAULT_SHELL_NAMES[os.name]
-    executable = _quote(probe_python, shell)
+    executable = _quote(sys.executable, shell)
     if shell == "powershell":
         executable = "& " + executable
     environment = hf.Environment(
@@ -58,17 +47,17 @@ def check_environment(monkeypatch, modifiable_config, probe_python):
     return environment
 
 
-def test_python_check_runs_configured_executable_and_imports(
-    check_environment, probe_python
-):
+@requires_python_installation
+def test_python_check_runs_configured_executable_and_imports(check_environment):
     before = hf.config.config_file_contents
     result = hf.check_python_env(modules=["json", "math"])
-    assert Path(result.python_executable).resolve() == Path(probe_python).resolve()
+    assert Path(result.python_executable).resolve() == Path(sys.executable).resolve()
     assert result.application_version == hf.version
     assert result.imports == ("json", "math")
     assert hf.config.config_file_contents == before
 
 
+@requires_python_installation
 def test_python_check_executes_setup_in_selected_shell(check_environment, tmp_path):
     marker = tmp_path / "setup ran.txt"
     shell = hf.config.default_shell
@@ -82,11 +71,13 @@ def test_python_check_executes_setup_in_selected_shell(check_environment, tmp_pa
     assert marker.read_text(encoding="utf-8").strip() == "ok"
 
 
+@requires_python_installation
 def test_missing_optional_import_fails(check_environment):
     with pytest.raises(PythonEnvironmentCheckError, match="ModuleNotFoundError"):
         hf.check_python_env(modules=["hpcflow_check_nonexistent_module"])
 
 
+@requires_python_installation
 def test_application_version_mismatch_fails(check_environment, monkeypatch):
     monkeypatch.setattr(hf, "version", "impossible-version")
     with pytest.raises(PythonEnvironmentCheckError, match="Application version mismatch"):
@@ -116,6 +107,7 @@ def test_timeout_terminates_probe(check_environment):
         hf.check_python_env(timeout=0.5)
 
 
+@requires_python_installation
 def test_probe_and_launcher_paths_can_contain_spaces(
     check_environment, monkeypatch, tmp_path
 ):
