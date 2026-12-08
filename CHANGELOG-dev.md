@@ -1,4 +1,17 @@
 
+<a name="v0.5.0a4"></a>
+## [v0.5.0a4](https://github.com/hpcflow/hpcflow/compare/v0.5.0a3...v0.5.0a4) - 2026.12.08
+
+### ✨ Features
+
+* add local Python environment verification
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group with 2 updates
+
+
 <a name="v0.5.0a3"></a>
 ## [v0.5.0a3](https://github.com/hpcflow/hpcflow/compare/v0.5.0a2...v0.5.0a3) - 2026.12.07
 
