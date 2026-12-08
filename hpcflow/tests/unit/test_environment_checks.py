@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,12 +16,29 @@ from hpcflow.sdk.environment_checks import (
     _quote,
 )
 from hpcflow.sdk.submission.shells import DEFAULT_SHELL_NAMES
-from hpcflow.sdk.utils.envs import get_env_py_exe
 
 
 @pytest.fixture
-def check_environment(monkeypatch, modifiable_config):
+def probe_python():
+    # A frozen application's sys.executable is its CLI bootloader, not Python.
+    # These tests exercise a configured external interpreter, as real workflows do.
+    if not hf.run_time_info.is_frozen:
+        return sys.executable
+    for name in ("python", "python3"):
+        executable = shutil.which(name)
+        if executable and Path(executable).resolve() != Path(sys.executable).resolve():
+            return executable
+    pytest.skip(
+        "Python environment execution tests require an external Python interpreter"
+    )
+
+
+@pytest.fixture
+def check_environment(monkeypatch, modifiable_config, probe_python):
     shell = DEFAULT_SHELL_NAMES[os.name]
+    executable = _quote(probe_python, shell)
+    if shell == "powershell":
+        executable = "& " + executable
     environment = hf.Environment(
         name="python_env",
         executables=[
@@ -30,7 +48,7 @@ def check_environment(monkeypatch, modifiable_config):
                     hf.ExecutableInstance(
                         parallel_mode=None,
                         num_cores=1,
-                        command=get_env_py_exe(shell) + ' "<<script_path>>" <<args>>',
+                        command=executable + ' "<<script_path>>" <<args>>',
                     )
                 ],
             )
@@ -40,10 +58,12 @@ def check_environment(monkeypatch, modifiable_config):
     return environment
 
 
-def test_python_check_runs_configured_executable_and_imports(check_environment):
+def test_python_check_runs_configured_executable_and_imports(
+    check_environment, probe_python
+):
     before = hf.config.config_file_contents
     result = hf.check_python_env(modules=["json", "math"])
-    assert Path(result.python_executable) == Path(sys.executable)
+    assert Path(result.python_executable).resolve() == Path(probe_python).resolve()
     assert result.application_version == hf.version
     assert result.imports == ("json", "math")
     assert hf.config.config_file_contents == before
