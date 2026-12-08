@@ -1,4 +1,12 @@
 
+<a name="v0.5.0a5"></a>
+## [v0.5.0a5](https://github.com/hpcflow/hpcflow/compare/v0.5.0a4...v0.5.0a5) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* make Python environment setup repeatable
+
+
 <a name="v0.5.0a4"></a>
 ## [v0.5.0a4](https://github.com/hpcflow/hpcflow/compare/v0.5.0a3...v0.5.0a4) - 2026.12.08
 
