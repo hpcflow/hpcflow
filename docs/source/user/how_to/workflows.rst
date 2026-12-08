@@ -1,6 +1,37 @@
 Workflow how-tos
 ----------------
 
+.. jinja:: first_ctx
+
+    Read saved output parameters
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    .. code-block:: console
+
+        {{ app_package_name }} show -1 --outputs
+        {{ app_package_name }} show ./workflow_directory --outputs --output-limit 500
+
+    This view reads saved results without querying schedulers or updating submission
+    status. Select one workflow by local ID, registered name or path. ``-1`` selects
+    the most recently submitted registered workflow. Rows identify the task,
+    element, last non-skipped iteration, output name and value. Unset values display
+    as ``<unset>``; a stored ``None`` remains ``None``. At most 100 rows are shown
+    unless ``--output-limit`` is increased.
+
+    Scalar floats display up to 12 significant digits; the stored precision is
+    unchanged. Small lists are abbreviated when needed, large ordinary arrays show
+    their shape and dtype, and separately archived arrays are identified without
+    decompression. Use the array export commands or Python API for full data.
+
+    To demonstrate stdout separately for local jobs, use:
+
+    .. code-block:: console
+
+        {{ app_package_name }} go TEMPLATE --follow
+
+    ``--follow`` streams stdout and stderr and waits for execution to finish. Stored
+    output parameters remain available through ``show --outputs`` afterwards.
+
 Generating a persistent workflow from a workflow template
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

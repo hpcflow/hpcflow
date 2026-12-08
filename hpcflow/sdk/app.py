@@ -56,6 +56,7 @@ from hpcflow.sdk.utils.files import (
 )
 from hpcflow.sdk.utils.errors import get_with_index, StoredIndexError
 from .core.workflow import Workflow as _Workflow
+from .core.utils import resolve_workflow_template_path
 from .core.environment import Environment as Environment_cls
 from .core.errors import SecretExistsError, SecretNotFoundError
 from hpcflow.sdk.log import AppLog, TimeIt
@@ -2553,8 +2554,19 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         pkg = f"{self.package_name}.{self.workflows_dir}"
         for file in resources.files(pkg).iterdir():
             p = Path(str(file))
-            if p.exists() and p.suffix in (".yaml", ".yml", ".json", ".jsonc"):
-                templates[p.stem] = p
+            if p.is_file() and p.suffix in (".yaml", ".yml", ".json", ".jsonc"):
+                name = p.stem
+            elif p.is_dir() and any(
+                (p / f"{p.name}{suffix}").is_file()
+                for suffix in (".yaml", ".yml", ".json", ".jsonc")
+            ):
+                name = p.name
+                p = Path(resolve_workflow_template_path(p))
+            else:
+                continue
+            if name in templates:
+                raise ValueError(f"Duplicate demo workflow name {name!r}.")
+            templates[name] = p
         return templates
 
     def list_demo_workflows(self) -> tuple[str, ...]:
@@ -2590,10 +2602,18 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             else nullcontext(mkdtemp(prefix="demo-", dir=runtime_dir))
         )
         with temporary as directory:
-            path = Path(directory) / builtin_path.name
-            if doc:
-                path.write_text(builtin_path.read_text())
+            if builtin_path.parent.name == builtin_path.stem:
+                bundle = Path(directory) / builtin_path.parent.name
+                shutil.copytree(
+                    builtin_path.parent,
+                    bundle,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
+                path = bundle / builtin_path.name
             else:
+                path = Path(directory) / builtin_path.name
+                shutil.copy2(builtin_path, path)
+            if not doc:
                 if builtin_path.suffix in (".yaml", ".yml"):
                     # use round-trip loader to preserve comments:
                     data = read_YAML_file(builtin_path, typ="rt", variables={})
@@ -2624,9 +2644,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         """
         dst = dst or Path(".")
         with self.get_demo_workflow_template_file(name, doc=doc) as src:
+            if src.parent.name == src.stem:
+                target = Path(dst) / src.parent.name
+                # Refuse existing destinations rather than overwriting local edits.
+                shutil.copytree(src.parent, target)
+                return str(target)
             shutil.copy2(src, dst)  # copies metadata, and `dst` can be a dir
-
-        return src.name
+            return src.name
 
     def show_demo_workflow(self, name: str, syntax: bool = True, doc: bool = False):
         """
@@ -2667,7 +2691,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             "<<var:name>>"). If set to `False`, no substitutions will occur, which may
             result in an invalid workflow template!
         """
-        with self.get_demo_workflow_template_file(name) as path:
+        # Bundled templates retain local script references after this context ends.
+        delete = self._get_demo_workflows()[name].parent.name != name
+        with self.get_demo_workflow_template_file(name, delete=delete) as path:
             return self.WorkflowTemplate.from_file(path, variables=variables)
 
     def template_components_from_json_like(
@@ -3417,7 +3443,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         )
 
         with status_context as status_, self.get_demo_workflow_template_file(
-            workflow_name
+            workflow_name,
+            delete=self._get_demo_workflows()[workflow_name].parent.name != workflow_name,
         ) as template_path:
             wk = self.Workflow.from_file(
                 template_path=template_path,

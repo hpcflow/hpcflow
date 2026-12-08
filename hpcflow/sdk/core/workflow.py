@@ -113,6 +113,7 @@ from hpcflow.sdk.submission.run_file_resolver import get_run_multi_chunk_path
 from hpcflow.sdk.core.json_like import ChildObjectSpec, JSONLike
 from hpcflow.sdk.utils.strings import shorten_list_str
 from hpcflow.sdk.core.utils import (
+    resolve_workflow_template_path,
     read_JSON_file,
     read_JSON_string,
     read_YAML_str,
@@ -881,6 +882,7 @@ class WorkflowTemplate(JSONLike):
 
         """
         cls._app.logger.debug("parsing workflow template from a YAML file")
+        path = resolve_workflow_template_path(path, "yaml")
         used_variables: dict[str, str] = {}
         data = read_YAML_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
@@ -971,6 +973,7 @@ class WorkflowTemplate(JSONLike):
             Any updates to template-level config items. This is merged into `updates`.
         """
         cls._app.logger.debug("parsing workflow template from a JSON file")
+        path = resolve_workflow_template_path(path, "json")
         used_variables: dict[str, str] = {}
         data = read_JSON_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
@@ -1023,8 +1026,8 @@ class WorkflowTemplate(JSONLike):
         config
             Any updates to template-level config items. This is merged into `updates`.
         """
-        path_ = Path(path or ".")
         fmt = template_format.lower() if template_format else None
+        path_ = Path(resolve_workflow_template_path(path, fmt) or ".")
         kwargs: WorkflowTemplateFromFileCommonArgs = {
             "path": path_,
             "variables": variables,
