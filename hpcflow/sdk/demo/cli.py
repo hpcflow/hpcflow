@@ -291,7 +291,13 @@ def get_demo_workflow_CLI(app: BaseApp):
     @click.argument("destination")
     @click.option("--doc/--no-doc", default=True)
     def copy_demo_workflow(workflow_name: str, destination: str, doc: bool):
-        app.copy_demo_workflow(name=workflow_name, dst=destination, doc=doc)
+        try:
+            result = app.copy_demo_workflow(name=workflow_name, dst=destination, doc=doc)
+        except FileExistsError as error:
+            raise click.ClickException(
+                f"Demo destination already exists: {error.filename}. Choose another directory."
+            ) from error
+        click.echo(result)
 
     @demo_workflow.command("show")
     @click.argument("workflow_name")
