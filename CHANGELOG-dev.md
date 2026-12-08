@@ -1,4 +1,12 @@
 
+<a name="v0.5.0a8"></a>
+## [v0.5.0a8](https://github.com/hpcflow/hpcflow/compare/v0.5.0a7...v0.5.0a8) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* use the build virtualenv for frozen Python-check tests
+
+
 <a name="v0.5.0a7"></a>
 ## [v0.5.0a7](https://github.com/hpcflow/hpcflow/compare/v0.5.0a6...v0.5.0a7) - 2026.12.08
 
