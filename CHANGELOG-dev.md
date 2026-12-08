@@ -1,4 +1,12 @@
 
+<a name="v0.5.0a7"></a>
+## [v0.5.0a7](https://github.com/hpcflow/hpcflow/compare/v0.5.0a6...v0.5.0a7) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* retain demo scripts and verify Python in frozen builds
+
+
 <a name="v0.5.0a6"></a>
 ## [v0.5.0a6](https://github.com/hpcflow/hpcflow/compare/v0.5.0a5...v0.5.0a6) - 2026.12.08
 
