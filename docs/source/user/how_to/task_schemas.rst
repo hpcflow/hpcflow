@@ -349,3 +349,17 @@ Show information about a task schema
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 In the Python API, use the `info` property of a task schema object to print information such as the input and output parameters of the schema: :code:`TaskSchema.info`.
+
+Portable snippet script paths
+=============================
+
+.. note::
+
+   For a workflow loaded from a local YAML or JSON template file, relative
+   ``<<script:...>>`` references in schema script fields are resolved against the
+   template's directory, even
+   when the workflow is created or submitted from another directory. Bare built-in
+   script names retain their existing lookup precedence; use ``./script.py`` to
+   select a local file with the same name. Absolute script paths are unchanged.
+   Templates created from strings or Python objects retain working-directory
+   lookup. This does not add remote script downloading.

@@ -58,6 +58,41 @@ TD = TypeVar("TD", bound="Mapping[str, Any]")
 E = TypeVar("E", bound=enum.Enum)
 
 
+def resolve_workflow_template_path(
+    path: PathLike, template_format: str | None = None
+) -> str | Path:
+    """Resolve a local directory to its single, identically named template file.
+
+    Explicit files and remote URLs retain their existing interpretation. Selecting
+    a format narrows directory candidates, but never chooses between two matches.
+    """
+    if "://" in str(path):
+        return str(path)
+    directory = Path(path or ".")
+    if not directory.is_dir():
+        return directory
+    directory = directory.resolve()
+    extensions = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc")}
+    if template_format is not None and template_format.lower() not in extensions:
+        raise ValueError(f"Unknown workflow template format {template_format!r}.")
+    suffixes = (
+        extensions[template_format.lower()]
+        if template_format
+        else (*extensions["yaml"], *extensions["json"])
+    )
+    candidates = [directory / (directory.name + suffix) for suffix in suffixes]
+    matches = [candidate for candidate in candidates if candidate.is_file()]
+    if len(matches) != 1:
+        expected = ", ".join(candidate.name for candidate in candidates)
+        found = ", ".join(candidate.name for candidate in matches)
+        raise ValueError(
+            f"Directory template {str(directory)!r} requires exactly one matching "
+            f"file ({expected}); found {found or 'none'}. Specify a template file "
+            "explicitly to resolve an ambiguity."
+        )
+    return matches[0]
+
+
 def merge_scheduler_args(
     lower: Mapping[str, Any], higher: Mapping[str, Any], inherit_directives: bool = True
 ) -> dict[str, Any]:

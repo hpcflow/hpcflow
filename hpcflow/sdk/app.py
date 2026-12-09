@@ -56,6 +56,7 @@ from hpcflow.sdk.utils.files import (
 )
 from hpcflow.sdk.utils.errors import get_with_index, StoredIndexError
 from .core.workflow import Workflow as _Workflow
+from .core.utils import resolve_workflow_template_path
 from .core.environment import Environment as Environment_cls
 from .core.errors import SecretExistsError, SecretNotFoundError
 from hpcflow.sdk.log import AppLog, TimeIt
@@ -77,6 +78,7 @@ from hpcflow.sdk.core.errors import (
 from hpcflow.sdk.core.warnings import DeprecationWarning_, batch_warnings
 
 if TYPE_CHECKING:
+    from .environment_checks import PythonEnvironmentCheck
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from logging import Logger
     from types import ModuleType
@@ -2552,8 +2554,19 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         pkg = f"{self.package_name}.{self.workflows_dir}"
         for file in resources.files(pkg).iterdir():
             p = Path(str(file))
-            if p.exists() and p.suffix in (".yaml", ".yml", ".json", ".jsonc"):
-                templates[p.stem] = p
+            if p.is_file() and p.suffix in (".yaml", ".yml", ".json", ".jsonc"):
+                name = p.stem
+            elif p.is_dir() and any(
+                (p / f"{p.name}{suffix}").is_file()
+                for suffix in (".yaml", ".yml", ".json", ".jsonc")
+            ):
+                name = p.name
+                p = Path(resolve_workflow_template_path(p))
+            else:
+                continue
+            if name in templates:
+                raise ValueError(f"Duplicate demo workflow name {name!r}.")
+            templates[name] = p
         return templates
 
     def list_demo_workflows(self) -> tuple[str, ...]:
@@ -2589,10 +2602,18 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             else nullcontext(mkdtemp(prefix="demo-", dir=runtime_dir))
         )
         with temporary as directory:
-            path = Path(directory) / builtin_path.name
-            if doc:
-                path.write_text(builtin_path.read_text())
+            if builtin_path.parent.name == builtin_path.stem:
+                bundle = Path(directory) / builtin_path.parent.name
+                shutil.copytree(
+                    builtin_path.parent,
+                    bundle,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
+                path = bundle / builtin_path.name
             else:
+                path = Path(directory) / builtin_path.name
+                shutil.copy2(builtin_path, path)
+            if not doc:
                 if builtin_path.suffix in (".yaml", ".yml"):
                     # use round-trip loader to preserve comments:
                     data = read_YAML_file(builtin_path, typ="rt", variables={})
@@ -2623,9 +2644,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         """
         dst = dst or Path(".")
         with self.get_demo_workflow_template_file(name, doc=doc) as src:
+            if src.parent.name == src.stem:
+                target = Path(dst) / src.parent.name
+                # Refuse existing destinations rather than overwriting local edits.
+                shutil.copytree(src.parent, target)
+                return str(target)
             shutil.copy2(src, dst)  # copies metadata, and `dst` can be a dir
-
-        return src.name
+            return src.name
 
     def show_demo_workflow(self, name: str, syntax: bool = True, doc: bool = False):
         """
@@ -2666,7 +2691,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             "<<var:name>>"). If set to `False`, no substitutions will occur, which may
             result in an invalid workflow template!
         """
-        with self.get_demo_workflow_template_file(name) as path:
+        # Bundled templates retain local script references after this context ends.
+        delete = self._get_demo_workflows()[name].parent.name != name
+        with self.get_demo_workflow_template_file(name, delete=delete) as path:
             return self.WorkflowTemplate.from_file(path, variables=variables)
 
     def template_components_from_json_like(
@@ -3416,7 +3443,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         )
 
         with status_context as status_, self.get_demo_workflow_template_file(
-            workflow_name
+            workflow_name,
+            delete=self._get_demo_workflows()[workflow_name].parent.name != workflow_name,
         ) as template_path:
             wk = self.Workflow.from_file(
                 template_path=template_path,
@@ -4276,7 +4304,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         replace
             Applicable only if `save` is True. If True, replace an existing environment
             with the same name and specifiers with the new one. If False and an existing
-            environment exists, an exception will be raised.
+            environment differs, an exception will be raised. An identical environment
+            is left unchanged and repeated setup succeeds.
         """
         if not python_env and not names:
             raise ValueError("No Python environments to set up!")
@@ -4308,14 +4337,83 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 )
             )
         if save:
+            unchanged = set()
+            if not replace:
+                # Check every requested environment before writing any of them.
+                # Environment equality ignores secrets, so compare those explicitly.
+                for env in environments:
+                    existing = next(
+                        (
+                            item
+                            for item in self.envs
+                            if item.name == env.name and item.specifiers == env.specifiers
+                        ),
+                        None,
+                    )
+                    if existing is not None:
+                        explicit_destination = env_source_file
+                        if (
+                            explicit_destination is None
+                            and file_name != Environment_cls.DEFAULT_CONFIGURED_ENVS_FILE
+                        ):
+                            explicit_destination = (
+                                self.config.config_directory / file_name
+                            )
+                        different_destination = explicit_destination is not None and (
+                            not isinstance(existing.source_file, Path)
+                            or existing.source_file.resolve()
+                            != explicit_destination.resolve()
+                        )
+                        if (
+                            existing != env
+                            or existing.secrets != env.secrets
+                            or different_destination
+                        ):
+                            raise EnvironmentAlreadyExists(env)
+                        unchanged.add(env.name)
             for env in environments:
+                if env.name in unchanged:
+                    print(
+                        f"Environment {env.name!r} is already configured; no changes made."
+                    )
+                    continue
                 self.save_env(
                     env,
                     env_source_file=env_source_file,
                     file_name=file_name,
                     replace=replace,
                 )
+            if any(env.name not in unchanged for env in environments):
+                # Replacing a definition in an already registered source does not
+                # change environment_sources, so its normal reload callback won't run.
+                self._load_template_components("environments")
         return environments
+
+    def check_python_env(
+        self,
+        name: str = "python_env",
+        *,
+        specifiers: Mapping[str, str] | None = None,
+        shell: str | None = None,
+        modules: Sequence[str] = (),
+        timeout: float = 30,
+    ) -> PythonEnvironmentCheck:
+        """Verify local Python execution through a configured environment.
+
+        Executes the environment's setup commands and serial python_script
+        executable, then checks application versions and optional module imports.
+        Does not submit a job or change saved configuration.
+        """
+        from hpcflow.sdk.environment_checks import check_python_environment
+
+        return check_python_environment(
+            self,
+            name,
+            specifiers=specifiers,
+            shell=shell,
+            modules=modules,
+            timeout=timeout,
+        )
 
     def _get_envs_table(self, include_source: bool = True) -> Table:
         """Generate a Rich table that shows details of all environments."""
