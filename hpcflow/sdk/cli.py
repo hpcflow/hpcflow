@@ -1436,6 +1436,18 @@ def _make_show_CLI(app: BaseApp):
         expose_value=False,
         callback=show_legend_callback,
     )
+    @click.option(
+        "--outputs",
+        is_flag=True,
+        help="Show saved output parameters of one workflow; no scheduler query.",
+    )
+    @click.option(
+        "--output-limit",
+        type=click.IntRange(min=1),
+        default=100,
+        show_default=True,
+        help="Maximum rows in the --outputs table.",
+    )
     def show(
         workflow_ref,
         latest_submission: bool,
@@ -1455,6 +1467,8 @@ def _make_show_CLI(app: BaseApp):
         status: bool,
         include_missing: bool,
         view: str | None,
+        outputs: bool,
+        output_limit: int,
     ):
         """Show active and recent submissions for WORKFLOW_REF (ID, name, or path).
 
@@ -1467,6 +1481,31 @@ def _make_show_CLI(app: BaseApp):
             if workflow_ref is not None:
                 raise click.UsageError("Specify WORKFLOW_REF or -1, not both.")
             workflow_ref = "-1"
+        if outputs:
+            if workflow_ref is None:
+                raise click.UsageError(
+                    "Specify a workflow reference or -1 with --outputs."
+                )
+            if (
+                list_only
+                or use_cache
+                or columns is not None
+                or template_names
+                or view
+                or full
+            ):
+                raise click.UsageError(
+                    "--outputs cannot be combined with status view, list, cache, or column options."
+                )
+            from rich.console import Console
+            from hpcflow.sdk.monitoring.outputs import output_table
+
+            try:
+                path = app._resolve_workflow_reference(str(workflow_ref), ref_type)
+                Console().print(output_table(app.Workflow(path), limit=output_limit))
+            except (OSError, ValueError) as error:
+                raise click.ClickException(str(error)) from error
+            return
         try:
             resolve_view(
                 view,
@@ -2327,6 +2366,60 @@ def _make_env_CLI(app: BaseApp):
             replace=replace,
         )
 
+    @env.command("import")
+    @click.argument("file_path")
+    @click.option(
+        "--remote",
+        is_flag=True,
+        help="Import a path relative to the app's remote import directory.",
+    )
+    @click.option(
+        "-n", "--name", required=True, help="Name of the environment to import."
+    )
+    @click.option(
+        "-s",
+        "--specifier",
+        nargs=2,
+        multiple=True,
+        help="Specifier key and value used to select the environment. May be repeated.",
+    )
+    @click.option(
+        "-v",
+        "--var",
+        "variables",
+        nargs=2,
+        multiple=True,
+        help="Variable name and value to substitute in the selected environment.",
+    )
+    @env_add_replace_opt
+    def import_env(
+        file_path: str,
+        name: str,
+        specifier: tuple[tuple[str, str], ...],
+        variables: tuple[tuple[str, str], ...],
+        replace: bool,
+        remote: bool,
+    ):
+        """Import an environment definition from a local or remote YAML file."""
+        for option_name, option_values in (
+            ("--specifier", specifier),
+            ("--var", variables),
+        ):
+            keys = [key for key, _ in option_values]
+            if len(keys) != len(set(keys)):
+                raise click.BadParameter(
+                    f"Each {option_name} key may only be specified once."
+                )
+
+        app.import_env_from_file(
+            file_path,
+            name,
+            specifiers=dict(specifier),
+            variables=dict(variables),
+            replace=replace,
+            remote=remote,
+        )
+
     @env.command("remove")
     @click.argument("id", required=False)
     @click.option("-n", "--name")
@@ -2392,6 +2485,64 @@ def _make_env_CLI(app: BaseApp):
             file_name=file_name,
             replace=replace,
         )
+
+    @env.group("check")
+    def check_env():
+        """Verify execution using configured environments on this machine."""
+
+    @check_env.command("python")
+    @click.option("-n", "--name", default="python_env", show_default=True)
+    @click.option("-s", "--specifier", nargs=2, multiple=True)
+    @click.option("--shell", type=click.Choice(["bash", "powershell"]))
+    @click.option(
+        "--import",
+        "modules",
+        multiple=True,
+        help="An additional Python module to import.",
+    )
+    @click.option(
+        "--timeout",
+        type=click.FloatRange(min=0, min_open=True),
+        default=30,
+        show_default=True,
+    )
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def check_python(name, specifier, shell, modules, timeout, as_json):
+        """Check Python and application imports through the environment's shell.
+
+        Runs the configured setup commands locally; no batch job is submitted.
+        """
+        from dataclasses import asdict
+        from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
+
+        if len({key for key, _ in specifier}) != len(specifier):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        try:
+            result = app.check_python_env(
+                name,
+                specifiers=dict(specifier),
+                shell=shell,
+                modules=modules,
+                timeout=timeout,
+            )
+        except (PythonEnvironmentCheckError, ValueError, KeyError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(json.dumps(asdict(result)))
+        else:
+            click.echo(
+                f"Python environment {result.environment!r} passed (local {result.shell})."
+            )
+            click.echo(f"Python {result.python_version}: {result.python_executable}")
+            if result.source:
+                click.echo(f"Environment definition: {result.source}")
+            click.echo(
+                f"{app.name} {result.application_version}: {result.application_path}"
+            )
+            if result.imports:
+                click.echo("Additional imports: " + ", ".join(result.imports))
 
     return env, setup_env
 

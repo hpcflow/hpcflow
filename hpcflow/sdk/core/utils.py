@@ -58,6 +58,41 @@ TD = TypeVar("TD", bound="Mapping[str, Any]")
 E = TypeVar("E", bound=enum.Enum)
 
 
+def resolve_workflow_template_path(
+    path: PathLike, template_format: str | None = None
+) -> str | Path:
+    """Resolve a local directory to its single, identically named template file.
+
+    Explicit files and remote URLs retain their existing interpretation. Selecting
+    a format narrows directory candidates, but never chooses between two matches.
+    """
+    if "://" in str(path):
+        return str(path)
+    directory = Path(path or ".")
+    if not directory.is_dir():
+        return directory
+    directory = directory.resolve()
+    extensions = {"yaml": (".yaml", ".yml"), "json": (".json", ".jsonc")}
+    if template_format is not None and template_format.lower() not in extensions:
+        raise ValueError(f"Unknown workflow template format {template_format!r}.")
+    suffixes = (
+        extensions[template_format.lower()]
+        if template_format
+        else (*extensions["yaml"], *extensions["json"])
+    )
+    candidates = [directory / (directory.name + suffix) for suffix in suffixes]
+    matches = [candidate for candidate in candidates if candidate.is_file()]
+    if len(matches) != 1:
+        expected = ", ".join(candidate.name for candidate in candidates)
+        found = ", ".join(candidate.name for candidate in matches)
+        raise ValueError(
+            f"Directory template {str(directory)!r} requires exactly one matching "
+            f"file ({expected}); found {found or 'none'}. Specify a template file "
+            "explicitly to resolve an ambiguity."
+        )
+    return matches[0]
+
+
 def merge_scheduler_args(
     lower: Mapping[str, Any], higher: Mapping[str, Any], inherit_directives: bool = True
 ) -> dict[str, Any]:
@@ -902,18 +937,19 @@ class JSONLikeDirSnapShot(DirectorySnapshot):
     def to_json_like(self, use_strings: bool = False) -> dict[str, Any]:
         """Export to a dict that is JSON-compatible and can be later reloaded.
 
-        The last two integers in `data` for each path are the keys in
-        `self._inode_to_path`.
+        The last two integers in `data` for each path are the inode and device numbers,
+        which form the keys in `self._inode_to_path`.
 
         """
         # first key is the root path:
         root_path = next(iter(self._stat_info))
 
-        # store efficiently:
-        inode_invert = {v: k for k, v in self._inode_to_path.items()}
+        # take inode keys from each path's stat result, because multiple paths (e.g.
+        # hard links, or symlinks followed by `os.stat`) may share an inode, in which
+        # case `self._inode_to_path` retains only one of them:
         data: dict[str, list] = {
             str(PurePath(cast("str", k)).relative_to(cast("str", root_path))): [
-                str(i) if use_strings else i for i in [*v, *inode_invert[k]]
+                str(i) if use_strings else i for i in [*v, v.st_ino, v.st_dev]
             ]
             for k, v in self._stat_info.items()
         }

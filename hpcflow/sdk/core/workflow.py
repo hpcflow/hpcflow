@@ -113,6 +113,7 @@ from hpcflow.sdk.submission.run_file_resolver import get_run_multi_chunk_path
 from hpcflow.sdk.core.json_like import ChildObjectSpec, JSONLike
 from hpcflow.sdk.utils.strings import shorten_list_str
 from hpcflow.sdk.core.utils import (
+    resolve_workflow_template_path,
     read_JSON_file,
     read_JSON_string,
     read_YAML_str,
@@ -417,6 +418,17 @@ class WorkflowTemplate(JSONLike):
         dct.pop("_creation_variables", None)
         dct.pop("_creation_calculations", None)
         return dct
+
+    @property
+    def script_base_dir(self) -> Path | None:
+        """Base directory for relative snippets in a local template file.
+
+        Templates created from strings or remote URLs retain their existing
+        snippet lookup behavior.
+        """
+        if not self.source_file or "://" in self.source_file:
+            return None
+        return Path(self.source_file).parent
 
     @property
     def _inputs(self) -> dict[str, InputValue]:
@@ -870,10 +882,15 @@ class WorkflowTemplate(JSONLike):
 
         """
         cls._app.logger.debug("parsing workflow template from a YAML file")
+        path = resolve_workflow_template_path(path, "yaml")
         used_variables: dict[str, str] = {}
         data = read_YAML_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
-        data["source_file"] = str(path)
+        data["source_file"] = (
+            None
+            if path is None
+            else (str(path) if "://" in str(path) else str(Path(path).resolve()))
+        )
         return cls._from_data(
             data,
             updates=updates,
@@ -956,10 +973,15 @@ class WorkflowTemplate(JSONLike):
             Any updates to template-level config items. This is merged into `updates`.
         """
         cls._app.logger.debug("parsing workflow template from a JSON file")
+        path = resolve_workflow_template_path(path, "json")
         used_variables: dict[str, str] = {}
         data = read_JSON_file(path, variables=variables, used_variables=used_variables)
         cls._check_name(data, path)
-        data["source_file"] = str(path)
+        data["source_file"] = (
+            None
+            if path is None
+            else (str(path) if "://" in str(path) else str(Path(path).resolve()))
+        )
         return cls._from_data(
             data,
             updates=updates,
@@ -1004,8 +1026,8 @@ class WorkflowTemplate(JSONLike):
         config
             Any updates to template-level config items. This is merged into `updates`.
         """
-        path_ = Path(path or ".")
         fmt = template_format.lower() if template_format else None
+        path_ = Path(resolve_workflow_template_path(path, fmt) or ".")
         kwargs: WorkflowTemplateFromFileCommonArgs = {
             "path": path_,
             "variables": variables,
@@ -6459,6 +6481,23 @@ class Workflow(AppAware):
         )
         member_indices: list[int] = []
         member_run_IDs = {record["run_ID"] for _, record, _ in member_rows}
+        # Chunked-archive entries are filled in after the loop, grouped by chunk, so
+        # each chunk is decompressed once however the requested rows are interleaved:
+        pending_chunked: dict[
+            int, tuple[ChunkedArray, np.ndarray | None, list[int], list[int]]
+        ] = {}
+
+        def trim_entry(
+            entry: np.ndarray, shapes: np.ndarray | None, archive_idx: int
+        ) -> tuple[np.ndarray, tuple[int, ...]]:
+            if shapes is None:
+                return entry, entry.shape
+            array_shape = tuple(int(dim) for dim in shapes[archive_idx])
+            return (
+                np.array(entry[tuple(slice(0, dim) for dim in array_shape)]),
+                array_shape,
+            )
+
         for value, record_metadata, record_member_idx in member_rows:
             output_arrays.append(value)
             output_shapes.append(value.shape)
@@ -6535,16 +6574,20 @@ class Workflow(AppAware):
                         np.argsort(selected_members, kind="stable")
                     ]
                 for archive_idx in matching_indices:
-                    entry = data[archive_idx]
-                    if shapes is None:
-                        array_shape = entry.shape
+                    if isinstance(data, ChunkedArray):
+                        pending = pending_chunked.setdefault(
+                            id(data), (data, shapes, [], [])
+                        )
+                        pending[2].append(len(output_arrays))
+                        pending[3].append(int(archive_idx))
+                        output_arrays.append(np.empty(0))  # placeholder
+                        output_shapes.append(())
                     else:
-                        array_shape = tuple(int(dim) for dim in shapes[archive_idx])
-                    array_slices: tuple[slice, ...] = tuple(
-                        slice(0, dim) for dim in array_shape
-                    )
-                    output_arrays.append(np.array(entry[array_slices]))
-                    output_shapes.append(array_shape)
+                        entry, array_shape = trim_entry(
+                            np.array(data[archive_idx]), shapes, int(archive_idx)
+                        )
+                        output_arrays.append(entry)
+                        output_shapes.append(array_shape)
                     member_indices.append(
                         int(archive.member_idx[archive_idx])
                         if archive.member_idx is not None
@@ -6554,6 +6597,18 @@ class Workflow(AppAware):
                         values.append(
                             getattr(archive, key)[archive_idx : archive_idx + 1]
                         )
+            for (
+                chunked,
+                chunked_shapes,
+                positions,
+                archive_indices,
+            ) in pending_chunked.values():
+                for position, pending_archive_idx, entry in zip(
+                    positions, archive_indices, chunked.take(archive_indices)
+                ):
+                    output_arrays[position], output_shapes[position] = trim_entry(
+                        entry, chunked_shapes, pending_archive_idx
+                    )
 
         combined_metadata = {
             key: np.concatenate(values) for key, values in metadata.items()

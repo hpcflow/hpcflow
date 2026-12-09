@@ -3,6 +3,44 @@ Workflow templates how-tos
 
 .. jinja:: first_ctx
 
+    Use a directory template
+    ~~~~~~~~~~~~~~~~~~~~~~~~
+
+    Keep a template and its supporting files together in a directory. The template
+    must have the same name as the directory, for example ``example/example.yaml``:
+
+    .. code-block:: text
+
+        example/
+        |-- example.yaml
+        `-- calculate.py
+
+    .. code-block:: console
+
+        {{ app_package_name }} make example
+        {{ app_package_name }} go example --wait
+
+    ``make`` creates a workflow; ``go`` creates and submits one. Both also accept
+    explicit template files. Directory lookup supports ``.yaml``, ``.yml``,
+    ``.json`` and ``.jsonc``. Exactly one matching file is required. Use an explicit
+    file path or ``--format`` to resolve ambiguous formats. Relative script snippets
+    are resolved beside the template, even when launched from another directory.
+    The Python ``WorkflowTemplate.from_file`` and ``Workflow.from_file`` loaders
+    accept the same directory paths.
+
+    Bundled demos
+    ~~~~~~~~~~~~~
+
+    .. code-block:: console
+
+        {{ app_package_name }} demo-workflow --list
+        {{ app_package_name }} demo-workflow copy DEMO_NAME .
+
+    A bundled demo copies its named directory, template and supporting files into
+    the destination. Copying refuses to overwrite an existing bundle. Single-file
+    demos retain their existing copy behavior. ``demo-workflow make``,
+    ``demo-workflow go`` and ``demo-workflow show`` also accept bundled demo names.
+
     Sharing inputs across tasks
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

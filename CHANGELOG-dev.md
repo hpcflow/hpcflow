@@ -1,4 +1,112 @@
 
+<a name="v0.5.0a8"></a>
+## [v0.5.0a8](https://github.com/hpcflow/hpcflow/compare/v0.5.0a7...v0.5.0a8) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* use the build virtualenv for frozen Python-check tests
+
+
+<a name="v0.5.0a7"></a>
+## [v0.5.0a7](https://github.com/hpcflow/hpcflow/compare/v0.5.0a6...v0.5.0a7) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* retain demo scripts and verify Python in frozen builds
+
+
+<a name="v0.5.0a6"></a>
+## [v0.5.0a6](https://github.com/hpcflow/hpcflow/compare/v0.5.0a5...v0.5.0a6) - 2026.12.08
+
+### ✨ Features
+
+* support directory demos and display workflow output tables
+
+
+<a name="v0.5.0a5"></a>
+## [v0.5.0a5](https://github.com/hpcflow/hpcflow/compare/v0.5.0a4...v0.5.0a5) - 2026.12.08
+
+### 🐛 Bug Fixes
+
+* make Python environment setup repeatable
+
+
+<a name="v0.5.0a4"></a>
+## [v0.5.0a4](https://github.com/hpcflow/hpcflow/compare/v0.5.0a3...v0.5.0a4) - 2026.12.08
+
+### ✨ Features
+
+* add local Python environment verification
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group with 2 updates
+
+
+<a name="v0.5.0a3"></a>
+## [v0.5.0a3](https://github.com/hpcflow/hpcflow/compare/v0.5.0a2...v0.5.0a3) - 2026.12.07
+
+### 🐛 Bug Fixes
+
+* trigger releases from accepted branch pushes
+* resolve local snippets relative to workflow templates
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group across 1 directory with 6 updates
+
+
+<a name="v0.5.0a2"></a>
+## [v0.5.0a2](https://github.com/hpcflow/hpcflow/compare/v0.5.0a1...v0.5.0a2) - 2026.11.24
+
+### 🐛 Bug Fixes
+
+* support shared inodes in JSONLikeDirSnapShot.to_json_like
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+
+
+<a name="v0.5.0a1"></a>
+## [v0.5.0a1](https://github.com/hpcflow/hpcflow/compare/v0.5.0a0...v0.5.0a1) - 2026.11.23
+
+### ⚡ Performance Improvements
+
+* avoid repeated array-output chunk decompression
+
+### 🐛 Bug Fixes
+
+* separate chunk index variables for type checking
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+
+
+<a name="v0.5.0a0"></a>
+## [v0.5.0a0](https://github.com/hpcflow/hpcflow/compare/v0.4.0...v0.5.0a0) - 2026.11.19
+
+### ✨ Features
+
+* add remote import directory for config and env imports
+* add environment recipe import
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+
+
+<a name="v0.4.0"></a>
+## [v0.4.0](https://github.com/hpcflow/hpcflow/compare/v0.4.0a21...v0.4.0) - 2026.11.19
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+
+
 <a name="v0.4.0a21"></a>
 ## [v0.4.0a21](https://github.com/hpcflow/hpcflow/compare/v0.4.0a20...v0.4.0a21) - 2026.11.19
 

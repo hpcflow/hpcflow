@@ -5,6 +5,65 @@
 
     Actions within {{ app_package_name }} task schemas can declare dependencies on particular {{ app_package_name }} environments. For a task schema to be used within a runnable workflow, these environments must be defined on the user's machine (e.g. in a YAML file, that is pointed to in the app configuration via the ``environment_sources`` key).
 
+    Set up local Python execution
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    After activating the Python environment containing {{ app_name }}, run:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env setup python
+
+    This saves a ``python_env`` definition using the current interpreter and
+    automatically registers its environment source file. Running the command again
+    with the same setup, executables and secret names succeeds without rewriting
+    the saved definition. If settings differ, the command fails and preserves the
+    existing definition; use ``--replace`` to accept the new settings explicitly.
+    All requested names are checked for conflicts before any are saved.
+
+    Verify local Python execution
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    After configuring an environment, check it through its actual setup commands
+    and ``python_script`` executable:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env check python
+        {{ app_package_name }} env check python --name my_python_env --import numpy
+
+    The check runs locally in the configured Bash or PowerShell shell. It reports
+    the interpreter, application location and version, and verifies that both the
+    application and hpcflow versions match the submitting installation. Additional
+    ``--import`` options check required Python modules. Failed checks return a
+    nonzero exit status. ``--timeout`` bounds execution, and ``--json`` returns a
+    machine-readable success report.
+
+    The configured environment's setup commands are executed, just as for a
+    workflow. No workflow or batch job is submitted and saved configuration is
+    unchanged. This checks the current machine; it does not establish availability
+    on compute nodes or validate external solvers.
+
+    Importing environment recipes
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    Environment definitions can be imported from a local or remote YAML file using ``env import``. The source file may contain multiple definitions; select one by name and, when needed, by its specifiers:
+
+    .. code-block:: console
+
+        matflow env import --remote environments/cambridge-CSD3-damask.yaml \
+          --name damask_env \
+          --specifier site cambridge-CSD3 \
+          --specifier version 3.1.0 \
+          --specifier build ib \
+          --var sif_path /path/to/damask-grid_3.1.0-ib.sif
+
+    The selected definition is saved to the configured environment source file. ``--var`` values are substituted into that definition only; unrelated recipes in the source file do not need their variables supplied. Imported environments are not run during import, but their setup and executable commands will run when used, so only import recipes from trusted sources.
+
+    ``--remote`` resolves the path relative to the application's ``remote_import_dir`` option, which MatFlow sets to ``github://hpcflow:matflow-configs@main``. It requires a relative path and an application with that option configured. Without ``--remote``, local file paths and full remote URLs are used unchanged. The Python API also supports ``import_env_from_file(..., remote=True)``.
+
+    The ``remote_import_dir`` config item overrides the app-level default for both environment and configuration imports. It accepts a local directory or an fsspec URL, like ``data_dir``.
+
     Use multiple versions of the same software
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
