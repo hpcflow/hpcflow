@@ -31,12 +31,15 @@ def layout_positions(
     for ti, task in enumerate(tasks):
         count = task["elements"]
         shown = visible_elements(count)
-        for ei in shown:
-            if count > 6:
-                x = 684.0 if ei == count - 1 else 498 + 186 * ei / len(shown)
-            else:
-                x = 591.0 if count == 1 else 498 + 186 * ei / (count - 1)
-            base[ti, ei] = x
+        # Every row uses the same column pitch. Reserve one column for an
+        # ellipsis, rather than stretching shorter rows across the full width.
+        abbreviated = count > 6
+        columns = len(shown) + int(abbreviated)
+        left = 591 - (columns - 1) * 40 / 2
+        for column, ei in enumerate(shown):
+            if abbreviated and ei == count - 1:
+                column += 1
+            base[ti, ei] = left + column * 40
     shifts = {ti: float(offsets.get(task["name"], 0)) for ti, task in enumerate(tasks)}
     locked = {ti for ti, task in enumerate(tasks) if task["name"] in offsets}
     links = [
