@@ -1410,6 +1410,7 @@ class Workflow(AppAware):
         ts_name_fmt: str | None = None,
         store_kwargs: dict[str, Any] | None = None,
         status: Status | None = None,
+        copy_source_file: bool = True,
     ) -> Workflow:
         """Generate from a `WorkflowTemplate` object.
 
@@ -1447,6 +1448,10 @@ class Workflow(AppAware):
             includes a timestamp.
         store_kwargs:
             Keyword arguments to pass to the store's `write_empty_workflow` method.
+        copy_source_file:
+            Copy the original template file into the workflow's artifacts directory.
+            Disable for temporary planning when only the parsed template is needed.
+            The template's source path and script base directory are preserved.
         """
         if status:
             status.update("Generating empty workflow...")
@@ -1462,6 +1467,7 @@ class Workflow(AppAware):
                 ts_fmt=ts_fmt,
                 ts_name_fmt=ts_name_fmt,
                 store_kwargs=store_kwargs,
+                copy_source_file=copy_source_file,
             )
             with (
                 wk._store.cached_load(),
@@ -2784,6 +2790,7 @@ class Workflow(AppAware):
         ts_name_fmt: str | None = None,
         fs_kwargs: dict[str, Any] | None = None,
         store_kwargs: dict[str, Any] | None = None,
+        copy_source_file: bool = True,
     ) -> Workflow:
         """
         Parameters
@@ -2940,7 +2947,7 @@ class Workflow(AppAware):
         # actually make template inputs/resources persistent, now the workflow exists:
         grabber.write_persistence_data_to_workflow(wk)
 
-        if template.source_file:
+        if copy_source_file and template.source_file:
             wk.artifacts_path.mkdir(exist_ok=False)
             src = Path(template.source_file)
             shutil.copy(src, wk.artifacts_path.joinpath(src.name))

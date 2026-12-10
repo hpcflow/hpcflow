@@ -1,0 +1,110 @@
+"""Layout invariants that do not depend on documentation examples or Sphinx."""
+
+import copy
+import re
+from typing import Any
+from xml.etree import ElementTree as ET
+
+import pytest
+
+from hpcflow.sdk.diagram_layout import layout_positions
+from hpcflow.sdk.diagrams import reduce_dependencies, render_svg
+
+NS = {"s": "http://www.w3.org/2000/svg"}
+
+
+def test_dependency_reduction_preserves_distinct_element_relationships() -> None:
+    edges = [[0, 0, 1, 0], [1, 0, 2, 0], [0, 0, 2, 0], [0, 1, 2, 0], [0, 0, 2, 1]]
+    original = copy.deepcopy(edges)
+    assert reduce_dependencies(edges) == [
+        (0, 0, 1, 0),
+        (0, 0, 2, 1),
+        (0, 1, 2, 0),
+        (1, 0, 2, 0),
+    ]
+    assert edges == original
+    with pytest.raises(ValueError, match="acyclic"):
+        reduce_dependencies([[0, 0, 1, 0], [1, 0, 0, 0]])
+
+
+def test_automatic_placement_moves_complete_rows_and_respects_manual_locks() -> None:
+    tasks = [
+        {"name": name, "elements": count}
+        for name, count in (
+            ("source", 1),
+            ("independent", 3),
+            ("target", 2),
+        )
+    ]
+    edges = [[0, 0, 2, 0], [0, 0, 2, 1]]
+    original = copy.deepcopy(tasks)
+    locked = layout_positions(tasks, edges, {"independent": 0})
+    automatic = layout_positions(tasks, edges, {})
+    shifts = [automatic[1, i][0] - locked[1, i][0] for i in range(3)]
+    assert shifts[0] != 0 and shifts == [shifts[0]] * 3
+    assert all(abs(automatic[1, i][0] - automatic[0, 0][0]) >= 18 for i in range(3))
+    assert automatic == layout_positions(tasks, edges, {})
+    assert tasks == original
+
+
+def test_nested_loop_regions_include_return_strokes_and_have_separate_captions() -> None:
+    graph: dict[str, Any] = {
+        "title": "Nested loops",
+        "tasks": [
+            {"name": name, "elements": count}
+            for name, count in (("a", 2), ("b", 3), ("c", 1))
+        ],
+        "edges": [],
+        "loops": [
+            {"name": "outer", "tasks": [0, 1, 2], "iterations": 4},
+            {"name": "inner", "tasks": [0, 1], "iterations": 3},
+        ],
+    }
+    svg = ET.fromstring(render_svg(graph))
+    nodes = svg.findall('.//s:rect[@class="node"]', NS)
+    for loop in graph["loops"]:
+        region = svg.find(
+            f'.//s:rect[@class="loop-region"][@data-loop="{loop["name"]}"]', NS
+        )
+        assert region is not None
+        members = [
+            node for node in nodes if int(node.attrib["data-task"]) in loop["tasks"]
+        ]
+        left = min(float(node.attrib["x"]) - 1 for node in members)
+        right = max(float(node.attrib["x"]) + 29 for node in members)
+        x, y = float(region.attrib["x"]), float(region.attrib["y"])
+        x2, y2 = x + float(region.attrib["width"]), y + float(region.attrib["height"])
+        for arrow in svg.findall('.//s:path[@class="loop"]', NS):
+            _, exit_y, lane_x, entry_y, entry_x = map(
+                float, re.findall(r"-?\d+(?:\.\d+)?", arrow.attrib["d"])
+            )
+            if max(y, entry_y) <= min(y2, exit_y):
+                right = max(right, lane_x + 2.5)
+            if y <= entry_y <= y2:
+                right = max(right, entry_x + 6 * 0.9 * 2.8)
+        assert left - x >= 18
+        assert left - x == pytest.approx(x2 - right)
+    captions = sorted(
+        (float(group[0].attrib["y"]) - 16, float(group[1].attrib["y"]) + 4)
+        for group in svg.findall('.//s:g[@class="loop-label"]', NS)
+    )
+    assert captions[0][1] < captions[1][0]
+
+
+def test_schema_links_cover_titles_and_schematic_elements_are_outside_task_blocks() -> (
+    None
+):
+    graph = {
+        "title": "Linked task",
+        "tasks": [{"name": "task", "schema": "schema", "elements": 1}],
+        "edges": [],
+        "loops": [],
+    }
+    svg = ET.fromstring(render_svg(graph, task_links={"schema": "schema.html"}))
+    link = svg.find('.//s:a[@class="task-link"]', NS)
+    assert link is not None and link.attrib["href"] == "schema.html"
+    assert len(link) == 1 and link[0].attrib["class"] == "name"
+    block = svg.find('.//s:g[@class="diagram-task"]', NS)
+    assert block is not None
+    assert block.find('.//s:rect[@class="node"]', NS) is None
+    assert block.find('.//s:rect[@role="button"]', NS) is not None
