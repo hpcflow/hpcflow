@@ -133,3 +133,17 @@ def test_larger_abbreviated_rows_show_more_elements_without_inventing_links() ->
     edges = svg.findall('.//s:path[@class="edge"]', NS)
     assert {edge.attrib["data-source"] for edge in edges} == {"0:0", "0:99"}
     assert all(text.text != "Defined inputs" for text in svg.findall(".//s:text", NS))
+
+
+def test_element_column_spacing_is_consistent_across_row_sizes() -> None:
+    counts = [1, 2, 3, 4, 5, 6, 10, 100]
+    tasks = [{"name": f"row_{count}", "elements": count} for count in counts]
+    positions = layout_positions(tasks, [], {})
+    for row, count in enumerate(counts):
+        xs = sorted(x for (ti, _), (x, _) in positions.items() if ti == row)
+        assert (xs[0] + xs[-1]) / 2 == pytest.approx(591)
+        gaps = [right - left for left, right in zip(xs, xs[1:])]
+        if count > 6:
+            assert gaps[-1] == pytest.approx(80)  # One omitted-range column.
+            gaps = gaps[:-1]
+        assert all(gap == pytest.approx(40) for gap in gaps)
