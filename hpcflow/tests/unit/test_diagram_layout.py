@@ -108,3 +108,28 @@ def test_schema_links_cover_titles_and_schematic_elements_are_outside_task_block
     assert block is not None
     assert block.find('.//s:rect[@class="node"]', NS) is None
     assert block.find('.//s:rect[@role="button"]', NS) is not None
+
+
+def test_larger_abbreviated_rows_show_more_elements_without_inventing_links() -> None:
+    graph = {
+        "title": "Large and small rows",
+        "loops": [],
+        "tasks": [{"name": "large", "elements": 100}, {"name": "small", "elements": 10}],
+        "edges": [[0, 0, 1, 0], [0, 50, 1, 0], [0, 99, 1, 9]],
+    }
+    svg = ET.fromstring(render_svg(graph))
+    nodes = svg.findall('.//s:rect[@class="node"]', NS)
+    for row, expected in ((0, 4), (1, 3)):
+        markers = [node for node in nodes if node.attrib["data-task"] == str(row)]
+        assert len(markers) == expected
+        markers.sort(key=lambda node: int(node.attrib["data-element"]))
+        ellipsis = svg.find(f'.//s:g[@class="ellipsis"][@data-task="{row}"]', NS)
+        assert ellipsis is not None
+        middle_dot = ellipsis[1]
+        gap_centre = (
+            float(markers[-2].attrib["x"]) + float(markers[-1].attrib["x"])
+        ) / 2 + 14
+        assert float(middle_dot.attrib["cx"]) == pytest.approx(gap_centre)
+    edges = svg.findall('.//s:path[@class="edge"]', NS)
+    assert {edge.attrib["data-source"] for edge in edges} == {"0:0", "0:99"}
+    assert all(text.text != "Defined inputs" for text in svg.findall(".//s:text", NS))

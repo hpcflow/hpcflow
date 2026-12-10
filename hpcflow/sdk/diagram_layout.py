@@ -7,8 +7,10 @@ from typing import Any
 
 
 def visible_elements(count: int) -> list[int]:
-    """Never substitute a visible element for an omitted one."""
-    return list(range(count)) if count <= 6 else [0, 1, count - 1]
+    """Show larger abbreviated rows with an extra marker, retaining real indices."""
+    if count <= 6:
+        return list(range(count))
+    return [0, 1, 2, count - 1] if count >= 100 else [0, 1, count - 1]
 
 
 def layout_positions(
@@ -28,12 +30,13 @@ def layout_positions(
     base: dict[tuple[int, int], float] = {}
     for ti, task in enumerate(tasks):
         count = task["elements"]
-        for ei in visible_elements(count):
-            base[ti, ei] = (
-                float({0: 498, 1: 555, count - 1: 684}[ei])
-                if count > 6
-                else 591.0 if count == 1 else 498 + 186 * ei / (count - 1)
-            )
+        shown = visible_elements(count)
+        for ei in shown:
+            if count > 6:
+                x = 684.0 if ei == count - 1 else 498 + 186 * ei / len(shown)
+            else:
+                x = 591.0 if count == 1 else 498 + 186 * ei / (count - 1)
+            base[ti, ei] = x
     shifts = {ti: float(offsets.get(task["name"], 0)) for ti, task in enumerate(tasks)}
     locked = {ti for ti, task in enumerate(tasks) if task["name"] in offsets}
     links = [

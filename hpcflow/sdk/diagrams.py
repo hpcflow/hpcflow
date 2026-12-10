@@ -658,7 +658,6 @@ def render_svg(
                 f'<text x="64" y="{y+9}" class="schema"><title>{escape(task["name"])}</title>{escape(short_schema)}</text>',
                 f'<text x="64" y="{y+30}" class="muted">{count} element{"s" if count != 1 else ""}</text>',
                 f'<text x="382" y="{y-13}" class="inputs-chevron muted" aria-hidden="true">›</text>',
-                f'<text x="200" y="{y+30}" class="muted">Defined inputs</text>',
             ]
         )
         element_parts_start = len(parts)
@@ -675,7 +674,10 @@ def render_svg(
         if count > 6:
             # Three geometric dots centre on the row and in the actual omitted
             # interval, independently of font baselines and glyph metrics.
-            ellipsis_x = (positions[(ti, 1)][0] + positions[(ti, count - 1)][0]) / 2
+            last_before_gap = visible_elements(count)[-2]
+            ellipsis_x = (
+                positions[(ti, last_before_gap)][0] + positions[(ti, count - 1)][0]
+            ) / 2
             parts.append(
                 f'<g class="ellipsis" data-task="{ti}" aria-label="Omitted elements">'
             )
