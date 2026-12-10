@@ -1,0 +1,59 @@
+actions:
+- commands:
+  - command: <<executable:dream_3D_runner>> --pipeline ${PWD}/pipeline.json
+  environments:
+  - environment: dream_3D_env
+    scope:
+      type: any
+  input_file_generators:
+  - from_inputs:
+    - grid_size
+    - resolution
+    - size
+    - origin
+    - periodic
+    - phase_statistics
+    - precipitates
+    - orientations
+    input_file: dream_3D_pipeline
+    script: <<script:dream_3D/generate_volume_element_statistics.py>>
+  output_file_parsers:
+    volume_element:
+      from_files:
+      - dream_3D_hdf5_file
+      inputs:
+      - orientations
+      - assign_orientations_directly
+      script: <<script:dream_3D/parse_dream_3D_volume_element.py>>
+  output_files:
+  - dream_3D_XDMF_file
+doc: 'Generate a volume element from phase statistics. By default, supplied orientations
+  are assigned in order to grains of the first phase in the returned volume element.
+  Set assign_orientations_directly to false to use Dream3D''s ODF-based orientations
+  instead. Retained Dream3D files are unchanged.
+
+  '
+inputs:
+- parameter: grid_size
+- parameter: phase_statistics
+- default_value: null
+  parameter: resolution
+- default_value: null
+  parameter: size
+- default_value: null
+  parameter: origin
+- default_value: true
+  parameter: periodic
+- default_value: null
+  parameter: precipitates
+- default_value: null
+  parameter: orientations
+- default_value: true
+  parameter: assign_orientations_directly
+method: from_statistics
+objective: generate_volume_element
+outputs:
+- parameter: volume_element
+save_files:
+- dream_3D_hdf5_file
+- dream_3D_XDMF_file

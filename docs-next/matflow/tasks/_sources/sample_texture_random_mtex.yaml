@@ -1,0 +1,66 @@
+actions:
+- environments:
+  - environment: matlab_env
+    scope:
+      type: any
+  requires_dir: true
+  rules:
+  - condition:
+      value.equal_to: compile
+    path: inputs.execution_mode
+  script: <<script:mtex/sample_texture_random.m>>
+  script_exe: compile_mtex
+- environments:
+  - environment: matlab_env
+    scope:
+      type: any
+  requires_dir: true
+  rules:
+  - condition:
+      value.equal_to: compile
+    path: inputs.execution_mode
+  script: sample_texture_random
+  script_data_in: json
+  script_data_out: hdf5
+  script_exe: run_compiled_mtex
+- environments:
+  - environment: matlab_env
+    scope:
+      type: any
+  requires_dir: true
+  rules:
+  - condition:
+      value.equal_to: script
+    path: inputs.execution_mode
+  script: <<script:mtex/sample_texture_random.m>>
+  script_data_in: json
+  script_data_out: hdf5
+  script_exe: run_mtex
+- environments:
+  - environment: matlab_env
+    scope:
+      type: any
+  program: mtex/sample_texture_random/<<resource:platform>>_<<resource:CPU_arch>>
+  program_data_in: json
+  program_data_out: hdf5
+  program_exe: run_precompiled_mtex
+  requires_dir: true
+  rules:
+  - condition:
+      value.equal_to: precompiled
+    path: inputs.execution_mode
+disable_array_outputs:
+- orientations.data
+doc: Get sample of crystal orientations by generation from a random model.
+implementation: mtex
+inputs:
+- default_value: script
+  parameter: execution_mode
+  propagation_mode: explicit
+- parameter: specimen_symmetry
+- parameter: num_orientations
+- parameter: crystal_symmetry
+method: random
+objective: sample_texture
+outputs:
+- parameter: orientations

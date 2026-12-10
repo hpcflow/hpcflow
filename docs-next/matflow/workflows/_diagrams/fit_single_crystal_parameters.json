@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "title": "Fit crystal-plasticity parameters",
+  "sources": {
+    "matflow/examples/fit_single_crystal_parameters.yaml": "b4eec1947eacd117747b0c70ed9144ff412cdaf1772f9183391ab1df145d2015",
+    "matflow/workflows/_diagrams/crystal-fitting-components.yaml": "6eea80bf5b0f99bb44cd812212805c6a83b3d2110cdc1f76c6f9a43e99fca7ba"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": "a1d6d60ca12876f4a6886133673507c3247b759a"
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "generate_microstructure_seeds_from_random",
+      "elements": 1
+    },
+    {
+      "name": "generate_volume_element_from_voronoi",
+      "elements": 1
+    },
+    {
+      "name": "read_tensile_test_from_CSV",
+      "elements": 1
+    },
+    {
+      "name": "simulate_VE_loading_damask",
+      "elements": 4
+    },
+    {
+      "name": "fit_single_crystal_parameters",
+      "elements": 1
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      1,
+      0,
+      3,
+      0
+    ],
+    [
+      1,
+      0,
+      3,
+      1
+    ],
+    [
+      1,
+      0,
+      3,
+      2
+    ],
+    [
+      1,
+      0,
+      3,
+      3
+    ],
+    [
+      2,
+      0,
+      4,
+      0
+    ],
+    [
+      3,
+      0,
+      4,
+      0
+    ],
+    [
+      3,
+      1,
+      4,
+      0
+    ],
+    [
+      3,
+      2,
+      4,
+      0
+    ],
+    [
+      3,
+      3,
+      4,
+      0
+    ]
+  ],
+  "loops": [
+    {
+      "name": "loop_1",
+      "tasks": [
+        3,
+        4
+      ],
+      "iterations": 7,
+      "termination_task": 4,
+      "termination": "outputs.is_converged: {\"value.equal_to\": true}"
+    }
+  ],
+  "external_inputs": {
+    "demo_data_files": [
+      "surfalex_tensile_test.csv"
+    ],
+    "resolution": "symbolic paths only; file contents were not downloaded or read"
+  }
+}

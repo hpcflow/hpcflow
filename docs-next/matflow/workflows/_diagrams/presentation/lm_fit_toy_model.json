@@ -1,0 +1,10 @@
+{
+  "task_labels": {
+    "get_reference_data_toy_model": "Generate reference data",
+    "perturb_parameters": "Perturb parameters",
+    "system_analysis_toy_model_2": "Evaluate model",
+    "lm_fit": "Update fitted parameters"
+  },
+  "loop_labels": {"lm_opt": "Parameter fitting"},
+  "termination_labels": {"lm_opt": "Stop when converged"}
+}

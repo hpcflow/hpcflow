@@ -1,0 +1,7 @@
+{
+  "task_labels": {
+    "generate_microstructure_seeds_from_random": "Generate microstructure seeds",
+    "generate_volume_element_from_voronoi": "Generate volume element",
+    "simulate_VE_loading_damask": "Simulate uniaxial loading"
+  }
+}

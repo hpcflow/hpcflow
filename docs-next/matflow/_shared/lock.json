@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "source": "hpcflow/docs-next/shared",
+  "content_revision": "23374692e5751be4031ac57df6725eaad15e89724fe99f9f14c1e6aa2f69d494",
+  "files": [
+    "features/actions.rst.inc",
+    "features/command-files.rst.inc",
+    "features/element-sets.rst.inc",
+    "features/environments.rst.inc",
+    "features/groups.rst.inc",
+    "features/loops.rst.inc",
+    "features/meta-tasks.rst.inc",
+    "features/parameters-details.rst.inc",
+    "features/parameters-introduction.rst.inc",
+    "features/resources.rst.inc",
+    "features/sequences-details.rst.inc",
+    "features/sequences-introduction.rst.inc",
+    "features/tasks-details.rst.inc",
+    "features/tasks-introduction.rst.inc",
+    "features/workflow-diagrams.rst.inc",
+    "first-run/copy-demo.rst.inc",
+    "first-run/troubleshooting.rst.inc",
+    "setup/check.rst.inc",
+    "setup/prerequisites.rst.inc",
+    "setup/troubleshooting.rst.inc"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "app": "matflow",
+  "title": "elasticity",
+  "output": "demo_fitted_modulus_gpa",
+  "expected": {
+    "single": [
+      70
+    ],
+    "paired": [
+      70,
+      210
+    ],
+    "combined": [
+      70,
+      70,
+      210,
+      210
+    ]
+  }
+}

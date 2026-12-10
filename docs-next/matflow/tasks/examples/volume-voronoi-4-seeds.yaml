@@ -1,0 +1,16 @@
+name: volume-voronoi-4-seeds
+tasks:
+  - schema: generate_volume_element_from_voronoi
+    inputs:
+      microstructure_seeds::from_random:
+        num_seeds: 4
+        box_size:
+          - 1
+          - 1
+          - 1
+        phase_label: Cu
+        random_seed: 42
+      VE_grid_size:
+        - 8
+        - 8
+        - 8

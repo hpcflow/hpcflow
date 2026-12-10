@@ -1,20 +1,23 @@
-Workflow features
-=================
+Features
+========
 
-Choose the concept you need for your next workflow change. These introductions
-link back to the reader journey; detailed API migration remains in progress.
+Start with :doc:`tasks`, follow the data in :doc:`parameters`, then vary inputs
+using :doc:`sequences`. These guides use a runnable number-processing workflow
+with single-case, paired and combined variants. The other features below have
+short introductions while their detailed examples are being developed.
 
 .. toctree::
    :maxdepth: 2
 
    tasks
-   resources
+   parameters
    sequences
-   groups
-   loops
+   workflow-diagrams
    actions
    element-sets
+   groups
    environments
-   parameters
    command-files
+   resources
+   loops
    meta-tasks

@@ -1,0 +1,21 @@
+name: volume-statistics-basic
+tasks:
+  - schema: generate_volume_element_from_statistics
+    inputs:
+      grid_size:
+        - 8
+        - 8
+        - 8
+      size:
+        - 1
+        - 1
+        - 1
+      phase_statistics:
+        - type: primary
+          name: Al
+          crystal_structure: cubic
+          volume_fraction: 1.0
+          size_distribution:
+            ESD_mean: 0.5
+            ESD_log_stddev: 0.05
+            num_bins: 10

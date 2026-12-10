@@ -1,0 +1,10 @@
+  - schema: generate_numbers
+    inputs:
+      demo_count: 3
+    sequences:
+      - path: inputs.demo_start
+        values: [0, 10]
+        nesting_order: 0
+      - path: inputs.demo_step
+        values: [1, 2]
+        nesting_order: 0

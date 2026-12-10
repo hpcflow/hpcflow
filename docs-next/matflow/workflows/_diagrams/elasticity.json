@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "title": "Elastic response and modulus",
+  "sources": {
+    "matflow/examples/elasticity/elasticity.yaml": "eea643f475cc21c0ae9da5acb0e5943bfa19448f462edca57a4149b2bde013e9"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": null
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "elastic_response",
+      "elements": 1
+    },
+    {
+      "name": "estimate_modulus",
+      "elements": 1
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      1,
+      0
+    ]
+  ],
+  "loops": []
+}

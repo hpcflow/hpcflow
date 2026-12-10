@@ -1,0 +1,27 @@
+actions:
+- environments:
+  - environment: damask_parse_env
+    scope:
+      type: any
+  script: <<script:damask/generate_volume_element_voronoi.py>>
+  script_data_in: direct
+  script_data_out: direct
+  script_exe: python_script
+doc: Generate a volume element from microstructure seeds using a Voronoi diagram.
+inputs:
+- parameter: microstructure_seeds
+- parameter: VE_grid_size
+- default_value: SX
+  parameter: homog_label
+- default_value: null
+  parameter: orientations
+- default_value: null
+  parameter: scale_morphology
+- default_value: true
+  parameter: scale_update_size
+- default_value: true
+  parameter: periodic
+method: from_voronoi
+objective: generate_volume_element
+outputs:
+- parameter: volume_element

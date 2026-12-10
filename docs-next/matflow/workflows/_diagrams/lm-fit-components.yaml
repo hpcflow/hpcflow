@@ -1,0 +1,71 @@
+task_schemas:
+- actions:
+  - environments:
+    - environment: python_env
+      scope: {type: any}
+    script: <<script:lm_fit/get_reference_data_toy_model.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  inputs:
+  - {parameter: p_true}
+  objective: get_reference_data_toy_model
+  outputs:
+  - {parameter: x}
+  - {parameter: reference_response}
+- actions:
+  - environments:
+    - environment: python_env
+      scope: {type: any}
+    script: <<script:lm_fit/perturb_parameters.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  inputs:
+  - {default_value: null, parameter: p_0}
+  - {default_value: null, parameter: p_i}
+  - {default_value: null, parameter: p_scales}
+  objective: perturb_parameters
+  outputs:
+  - {parameter: perturbations}
+  - {parameter: p_perturbed}
+  - {parameter: p_scales}
+  - {parameter: p_i}
+- actions:
+  - environments:
+    - environment: python_env
+      scope: {type: any}
+    script: <<script:lm_fit/system_analysis_toy_model.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  inputs:
+  - {parameter: x}
+  - {parameter: p_perturbed}
+  - {parameter: p_scales}
+  - {parameter: index}
+  objective: system_analysis_toy_model_2
+  outputs:
+  - {parameter: system_response}
+- actions:
+  - environments:
+    - environment: python_env
+      scope: {type: any}
+    script: <<script:lm_fit/lm_fit.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  inputs:
+  - {group: jac_approx, parameter: system_response}
+  - {parameter: p_scales}
+  - {parameter: reference_response}
+  - {parameter: perturbations}
+  - {default_value: null, parameter: damping}
+  - {parameter: p_i}
+  - {parameter: stop_tol}
+  objective: lm_fit
+  outputs:
+  - {parameter: p_i}
+  - {parameter: damping}
+  - {parameter: fit_parameters}
+  - {parameter: is_converged}

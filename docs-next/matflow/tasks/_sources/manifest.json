@@ -1,0 +1,47 @@
+{
+  "repository": "hpcflow/matflow",
+  "commit": "a1d6d60ca12876f4a6886133673507c3247b759a",
+  "sources_have_local_changes": false,
+  "source_paths": [
+    "matflow/data/template_components/task_schemas.yaml",
+    "matflow/data/template_components/parameters.yaml",
+    "matflow/data/scripts/damask/generate_volume_element_voronoi.py",
+    "matflow/data/scripts/dream_3D/generate_volume_element_statistics.py",
+    "matflow/data/scripts/dream_3D/parse_dream_3D_volume_element.py",
+    "matflow/data/scripts/mtex/sample_texture_random.m",
+    "matflow/param_classes/seeds.py",
+    "matflow/param_classes/orientations.py"
+  ],
+  "parameters_without_definitions": [
+    "execution_mode"
+  ],
+  "example_sha256": {
+    "input-examples.yaml": "b80c5f989ef9298010a14e9d83792202fc40fb55e40ed1bd042eb79072676f8d",
+    "examples/elastic_response-1.yaml": "3fe90fe9d39ed61b27619ec15b59620c3a6e6d051d48369dc77bd7e29f5c557a",
+    "examples/elastic_response-2.yaml": "a9b8634d9ddcce3855d424f434d694563bf12da1c53064a4cafd2a33af7ba2e1",
+    "examples/estimate_modulus-1.yaml": "7c4c06b9522d58aa2bcbcf2ac58ea68854387e39aca4b82bbfed82b4b913d6fb",
+    "examples/estimate_modulus-2.yaml": "5b0312a79df19e13b81108030c68f1309f9558166f1000ebb36d9ae8363b65f9",
+    "examples/texture-random-100.yaml": "33713cf2788bba275a665f0244ed29a98343113466c130cc1dbf75a6373a2081",
+    "examples/texture-random-1000.yaml": "e7cbd4e93f059aa44f182113f1a459ad51100f17467c1db77c90f09b959f5807",
+    "examples/volume-statistics-basic.yaml": "192ca3f9b78d5d945cc1f4c4f4770d0d16ea611a198fb6e65847578a6b7fa948",
+    "examples/volume-statistics-finer-grid.yaml": "95760d6f48ad1b2c0248ce9833b1e84b11537a32f5b44e9f54fb4102e80815c1",
+    "examples/volume-statistics-texture.yaml": "473f4416d2e9b34b8a1a2300b43805fd87855bdf525b9cb5b0c4c07b24303a45",
+    "examples/volume-voronoi-32-seeds.yaml": "ce3bffde19a57d070d129218fd051682817509b952eb3aba95819bf731a589f7",
+    "examples/volume-voronoi-4-seeds.yaml": "968eae5ef4d1768cd5b9fd89726922d19c9ba70bda3b6d315f21f8107d9b7cc9"
+  },
+  "sha256": {
+    "generate_volume_element_from_voronoi.yaml": "353d3a25aaffb0490cf71235407c412051467658f0bf6a9673c1632e2a67a6cd",
+    "generate_volume_element_from_statistics.yaml": "dca3a098ac335b05bda8b3a0f4bf563f0d89b2a7fab3af92239d635ff57c73da",
+    "sample_texture_random_mtex.yaml": "b5ec51e8a25f26db9186554d777f49ff8fa8cc9ce0282f6b117c6d32e9806d3d",
+    "scripts/damask/generate_volume_element_voronoi.py": "449195e2f7510d4021b9f30aedd268170e7579ceaf3ce5b08f33959bd6cfb12a",
+    "scripts/dream_3D/generate_volume_element_statistics.py": "7fe239ccada70e40c3078653fe87ac73065e8242f3802bf4f34c2c83b96dc352",
+    "scripts/dream_3D/parse_dream_3D_volume_element.py": "1ca68556066b48bc5ba4e13039cbba2fefa09d55091458da5afefae30a91fb94",
+    "scripts/mtex/sample_texture_random.m": "8b37ac95befc09c31b693fc084e9f3138f2b2fb2d7543569187cd19177436ece",
+    "param_classes/seeds.py": "758ac090166ff80d5d02329439fe5ed091f45edf1c90b1adc261f3a963fa21d4",
+    "param_classes/orientations.py": "8f113c0c63f12dfb53088662bd33cfd07c9b6bca83dea162655dbbeb8775b248",
+    "parameters.yaml": "4d5a9771cede18cb95a83b4b2c0661981e26601361d50686742111c658036dbf",
+    "inputs-generate_volume_element_from_voronoi.rst.inc": "f38d9a80fa767895ed501cfb05a73318e1cead39f704f0e475d7f8de6934bf79",
+    "inputs-generate_volume_element_from_statistics.rst.inc": "9c1260523d4af8f3d8e5528a02ed1dcb153e46337c09ae73a54bdb2a668f2310",
+    "inputs-sample_texture_random_mtex.rst.inc": "4223df5c840255da6dceb3441676688ccde4f79d5be1d899a75578318f46b23d"
+  }
+}

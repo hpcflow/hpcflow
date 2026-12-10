@@ -1,0 +1,8 @@
+name: texture-random-100
+tasks:
+  - schema: sample_texture_random_mtex
+    inputs:
+      execution_mode: script
+      specimen_symmetry: cubic
+      crystal_symmetry: cubic
+      num_orientations: 100

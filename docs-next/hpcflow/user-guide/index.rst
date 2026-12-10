@@ -1,17 +1,20 @@
 User guide
 ==========
 
-Start with a small local workflow, learn how task schemas describe computation,
-then move to larger workflows and cluster resources.
+Use :doc:`getting-started` for your first workflow and a small change,
+:doc:`features/index` to understand individual capabilities, and
+:doc:`tutorials/index` for guided studies that combine them.
+
+Installation, Python configuration and setup verification are prerequisites;
+follow :doc:`../install/index` before starting the exercises.
 
 .. toctree::
    :maxdepth: 2
 
    getting-started
-   hello-world
-   workflow-structure
-   editor
    features/index
+   tutorials/index
+   workflow-design
    configuration
    components
-   workflow-design
+   editor

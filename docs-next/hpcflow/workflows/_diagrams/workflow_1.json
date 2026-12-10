@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "title": "Minimal shell task",
+  "sources": {
+    "hpcflow/examples/workflow_1.yaml": "945ed17b649573fe60424e40c01d205daabe9fe4f989ae2cbb7ccd43da0c455d"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": null
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "test_t1_conditional_OS",
+      "elements": 1
+    }
+  ],
+  "edges": [],
+  "loops": []
+}

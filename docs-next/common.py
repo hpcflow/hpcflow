@@ -1,4 +1,5 @@
 """Shared configuration for the isolated documentation prototypes."""
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -10,7 +11,13 @@ def configure(name, namespace):
         author=f"{name} contributors",
         copyright=f"2026, {name} contributors",
         root_doc="index",
-        extensions=["sphinx_design", "sphinx_copybutton", "section_navigation"],
+        extensions=[
+            "sphinx_design",
+            "sphinx_copybutton",
+            "section_navigation",
+            "shared_docs",
+            "workflow_diagrams",
+        ],
         html_theme="furo",
         html_title=f"{name} documentation",
         html_static_path=[str(ROOT / "_static")],
@@ -28,11 +35,16 @@ def configure(name, namespace):
                 "color-brand-content": "#82d9ca" if name == "hpcflow" else "#d6b2ff",
             },
         },
-        html_context={"sections": [
-            ("install/index", "Install"), ("user-guide/index", "User guide"),
-            ("workflows/index", "Workflows"), ("reference/index", "Reference"),
-            ("development/index", "Development"),
-        ]},
+        html_context={
+            "sections": [
+                ("install/index", "Install & setup"),
+                ("user-guide/index", "User guide"),
+                ("tasks/index", "Tasks"),
+                ("workflows/index", "Workflows"),
+                ("reference/index", "Reference"),
+                ("development/index", "Development"),
+            ]
+        },
         rst_prolog=f".. |app| replace:: {name}\n",
         nitpicky=True,
     )

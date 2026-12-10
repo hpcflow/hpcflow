@@ -10,7 +10,7 @@ Describe your computation once. Connect tasks, pass typed data between them, and
 .. grid:: 1 2 2 2
    :gutter: 3
 
-   .. grid-item-card:: Install
+   .. grid-item-card:: Install & setup
       :link: install/index
       :link-type: doc
 
@@ -21,6 +21,12 @@ Describe your computation once. Connect tasks, pass typed data between them, and
       :link-type: doc
 
       Copy a demo, submit it, and find the results.
+
+   .. grid-item-card:: Browse tasks
+      :link: tasks/index
+      :link-type: doc
+
+      Inspect schemas, inputs and outputs, and example parameterisations.
 
    .. grid-item-card:: Explore workflows
       :link: workflows/index
@@ -53,6 +59,7 @@ Building a domain-specific workflow application? See :doc:`development/architect
 
    install/index
    user-guide/index
+   tasks/index
    workflows/index
    reference/index
    development/index

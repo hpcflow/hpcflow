@@ -1,0 +1,6 @@
+tasks:
+- schema: elastic_response
+  inputs:
+    demo_youngs_modulus_gpa: 70
+    demo_strain_max: 0.002
+    demo_count: 3

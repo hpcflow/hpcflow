@@ -1,0 +1,7 @@
+tasks:
+- schema: summarise_numbers
+  inputs:
+    demo_squared_numbers:
+    - 100
+    - 144
+    - 196

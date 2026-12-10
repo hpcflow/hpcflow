@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": "Aluminium tension with DAMASK",
+  "sources": {
+    "matflow/examples/tension_DAMASK_Al.yaml": "bab124d64e00c815b4fcaddc62013809672f84eb6da915c3ead68badb8fe4413",
+    "matflow/workflows/_diagrams/tension-components.yaml": "5c6332b30752233a98e6fbadb0502e22ddd93925a892ba1dde586efc8d3336ae"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": "1eec25503f153e6779d9253b660816bd7204d8d0"
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "generate_microstructure_seeds_from_random",
+      "elements": 1
+    },
+    {
+      "name": "generate_volume_element_from_voronoi",
+      "elements": 1
+    },
+    {
+      "name": "simulate_VE_loading_damask",
+      "elements": 1
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      1,
+      0,
+      2,
+      0
+    ]
+  ],
+  "loops": []
+}

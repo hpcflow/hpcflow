@@ -1,37 +1,16 @@
-Run a demo workflow
-===================
+Getting started
+===============
 
-List the workflows shipped with your installed version:
+Follow this short sequence to run a local workflow, inspect its outputs and make
+a small change. First complete :doc:`../install/configure`: the application must
+be installed and its Python execution environment must pass verification.
 
-.. code-block:: console
+.. toctree::
+   :maxdepth: 1
 
-   matflow demo-workflow --list
+   first-run
+   adapt-demo
+   workflow-structure
 
-Choose a name from that list. In the commands below, replace ``WORKFLOW.yaml``
-with that exact name.
-
-.. code-block:: console
-
-   matflow demo-workflow copy WORKFLOW.yaml .
-   matflow go WORKFLOW.yaml
-   matflow show -f
-
-Copying the template first gives you a file to inspect and edit.
-Check the required environments before submitting; a materials simulation can
-require software beyond the Python package.
-
-To see the status legend:
-
-.. code-block:: console
-
-   matflow show --legend
-
-To cancel a running workflow:
-
-.. code-block:: console
-
-   matflow cancel WORKFLOW_REF
-
-Replace ``WORKFLOW_REF`` with the workflow path or the ID shown by ``matflow show``.
-Inspect the jobscript output and error files if execution fails; see
-:doc:`workflow-structure`. Continue with :doc:`hello-world` to define your own task.
+Afterwards, use :doc:`features/index` for individual capabilities or
+:doc:`tutorials/index` for guided studies combining several features.

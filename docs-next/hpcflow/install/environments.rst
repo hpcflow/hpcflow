@@ -1,6 +1,9 @@
 Choose execution environments
 =============================
 
+For a first local Python workflow, follow :doc:`configure` to
+register and verify the active Python installation before running an example.
+
 An |app| environment describes how to invoke software: setup commands, executable
 labels, and supported core counts. Installing |app| does not install every solver
 used by a workflow.

@@ -1,0 +1,17 @@
+{
+  "task_labels": {
+    "sample_direct_MC": "Direct Monte Carlo sampling",
+    "system_analysis_toy_model": "System analysis",
+    "collate_results": "Collate results",
+    "initialise_markov_chains": "Initialise Markov chains",
+    "generate_next_state": "Generate next state",
+    "increment_chain": "Increment chain"
+  },
+  "loop_labels": {
+    "levels": "Subset levels",
+    "markov_chain_state": "Markov chain states"
+  },
+  "termination_labels": {
+    "levels": "Stop when finished"
+  }
+}

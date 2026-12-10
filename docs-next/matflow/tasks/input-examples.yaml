@@ -1,0 +1,28 @@
+origin:
+  - [0.0, 0.0, 0.0]
+resolution:
+  - [0.125, 0.125, 0.125]
+size:
+  - [1, 2, 1]
+periodic:
+  - true
+  - false
+precipitates:
+  - false
+assign_orientations_directly:
+  - true
+  - false
+scale_morphology:
+  - [1, 2, 1]
+scale_update_size:
+  - true
+  - false
+homog_label:
+  - SX
+orientations:
+  - representation:
+      type: euler
+      euler_is_degrees: true
+      euler_definition: bunge
+    unit_cell_alignment: {x: a, y: b, z: c}
+    data: [[0, 0, 0], [0, 45, 0]]

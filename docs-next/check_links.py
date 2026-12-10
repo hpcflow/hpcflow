@@ -1,4 +1,5 @@
-"""Check local HTML links, fragment targets and referenced assets in a built preview."""
+"""Check HTML/SVG links, fragment targets and assets in a built preview."""
+
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -23,8 +24,10 @@ class Links(HTMLParser):
 def check(root):
     root = root.resolve()
     documents = {path.resolve(): Links(path) for path in root.rglob("*.html")}
+    # SVG downloads also contain schema links; inline SVG is already parsed as HTML.
+    svg_documents = {path.resolve(): Links(path) for path in root.rglob("*.svg")}
     errors = []
-    for path, document in documents.items():
+    for path, document in {**documents, **svg_documents}.items():
         for link in document.links:
             url = urlsplit(link)
             if url.scheme or url.netloc:

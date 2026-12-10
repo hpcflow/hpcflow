@@ -10,7 +10,7 @@ Build materials-science workflows from reusable tasks. Connect microstructure ge
 .. grid:: 1 2 2 2
    :gutter: 3
 
-   .. grid-item-card:: Install
+   .. grid-item-card:: Install & setup
       :link: install/index
       :link-type: doc
 
@@ -21,6 +21,12 @@ Build materials-science workflows from reusable tasks. Connect microstructure ge
       :link-type: doc
 
       Copy a demo, submit it, and find the results.
+
+   .. grid-item-card:: Browse tasks
+      :link: tasks/index
+      :link-type: doc
+
+      Inspect schemas, inputs and outputs, and example parameterisations.
 
    .. grid-item-card:: Explore workflows
       :link: workflows/index
@@ -53,6 +59,7 @@ MatFlow adds domain-specific components to the hpcflow engine. For scientific co
 
    install/index
    user-guide/index
+   tasks/index
    workflows/index
    reference/index
    development/index

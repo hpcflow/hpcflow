@@ -1,0 +1,62 @@
+name: numbers
+resources:
+  any:
+    scheduler: direct
+    num_cores: 1
+
+template_components:
+  parameters:
+    - type: demo_start
+    - type: demo_step
+    - type: demo_count
+    - type: demo_numbers
+    - type: demo_squared_numbers
+    - type: demo_mean_square
+  task_schemas:
+    - objective: generate_numbers
+      inputs:
+        - parameter: demo_start
+        - parameter: demo_step
+        - parameter: demo_count
+      outputs:
+        - parameter: demo_numbers
+      actions:
+        - script: <<script:generate_numbers.py>>
+          script_data_in: direct
+          script_data_out: direct
+          script_exe: python_script
+          environments:
+            - environment: python_env
+    - objective: square_numbers
+      inputs:
+        - parameter: demo_numbers
+      outputs:
+        - parameter: demo_squared_numbers
+      actions:
+        - script: <<script:square_numbers.py>>
+          script_data_in: direct
+          script_data_out: direct
+          script_exe: python_script
+          environments:
+            - environment: python_env
+    - objective: summarise_numbers
+      inputs:
+        - parameter: demo_squared_numbers
+      outputs:
+        - parameter: demo_mean_square
+      actions:
+        - script: <<script:summarise_numbers.py>>
+          script_data_in: direct
+          script_data_out: direct
+          script_exe: python_script
+          environments:
+            - environment: python_env
+
+tasks:
+  - schema: generate_numbers
+    inputs:
+      demo_start: 0
+      demo_step: 1
+      demo_count: 3
+  - schema: square_numbers
+  - schema: summarise_numbers

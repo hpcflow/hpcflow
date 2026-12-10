@@ -1,0 +1,213 @@
+command_files:
+- doc: DAMASK geometry file.
+  label: damask_geom_file
+  name: {name: geom.vti}
+- doc: DAMASK load file, as YAML.
+  label: damask_load_file
+  name: {name: load.yaml}
+- doc: DAMASK material descriptor file.
+  label: damask_material_file
+  name: {name: material.yaml}
+- doc: DAMASK numeric control file.
+  label: damask_numerics_file
+  name: {name: numerics.yaml}
+- doc: DAMASK standard output.
+  label: damask_stdout_file
+  name: {name: stdout.log}
+- doc: DAMASK standard error.
+  label: damask_stderr_file
+  name: {name: stderr.log}
+- doc: DAMASK geometry description, as HDF5.
+  label: damask_hdf5_file
+  name: {name: geom_load.hdf5}
+- doc: DAMASK output visualisation data pattern.
+  label: damask_viz_files
+  name: {is_regex: true, name: '((?:geom_load_inc\d+|static_outputs).vt(i|r))'}
+- doc: MTEX figures of poles.
+  label: mtex_pole_figures
+  name: {name: pole_figure.png}
+- doc: MTEX figure of inverse pole.
+  label: mtex_inverse_pole_figures
+  name: {name: inverse_pole_figure.png}
+- doc: Key image for MTEX inverse pole figures.
+  label: mtex_IPF_key
+  name: {is_regex: true, name: IPF_key\.png}
+- doc: DREAM.3D pipeline description.
+  label: dream_3D_pipeline
+  name: {name: pipeline.json}
+- doc: DREAM.3D pipeline data.
+  label: dream_3D_hdf5_file
+  name: {name: pipeline.dream3d}
+- doc: DREAM.3D model data and metadata.
+  label: dream_3D_XDMF_file
+  name: {name: pipeline.xdmf}
+- doc: Main input file for CIPHER.
+  label: cipher_input_file
+  name: {name: cipher_input.yaml}
+- label: cipher_VTU_files
+  name: {is_regex: true, name: out_\d+\.vtu}
+- label: precipitates_file
+  name: {name: precipitates.txt}
+- label: misorientation_plot
+  name: {name: misorientation.png}
+- doc: 'The main MOOSE input file, whose format is described at: `https://mooseframework.inl.gov/application_usage/input_syntax.html
+    <https://mooseframework.inl.gov/application_usage/input_syntax.html>`_
+
+    '
+  label: moose_input_file
+  name: {name: input.i}
+- doc: Gmsh geometry script file.
+  label: gmsh_geo_file
+  name: {name: script.geo}
+- doc: Gmsh mesh file, typically generated from a Gmsh .geo script.
+  label: gmsh_mesh_file
+  name: {is_regex: true, name: (.*\.msh)}
+- doc: Moose output file in the Exodus (NetCDF) format.
+  label: moose_exodus_file
+  name: {is_regex: true, name: (.*\.e)}
+- label: pyvale_dic_result_files
+  name: {is_regex: true, name: (.*\.dic2d)}
+task_schemas:
+- actions:
+  - environments:
+    - environment: damask_parse_env
+      scope: {type: any}
+    script: <<script:damask/seeds_from_random.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  doc: Generate seeds for the crystalline microstructure.
+  inputs:
+  - {parameter: VE_size}
+  - {parameter: num_grains}
+  - {parameter: phase_label}
+  - {default_value: resource_value, parameter: random_seed}
+  method: from_random
+  objective: generate_microstructure_seeds
+  outputs:
+  - {parameter: microstructure_seeds}
+- actions:
+  - environments:
+    - environment: damask_parse_env
+      scope: {type: any}
+    script: <<script:damask/generate_volume_element_voronoi.py>>
+    script_data_in: direct
+    script_data_out: direct
+    script_exe: python_script
+  doc: Generate a volume element from microstructure seeds using a Voronoi diagram.
+  inputs:
+  - {parameter: microstructure_seeds}
+  - {parameter: VE_grid_size}
+  - {default_value: SX, parameter: homog_label}
+  - {default_value: null, parameter: orientations}
+  - {default_value: null, parameter: scale_morphology}
+  - {default_value: true, parameter: scale_update_size}
+  - {default_value: true, parameter: periodic}
+  method: from_voronoi
+  objective: generate_volume_element
+  outputs:
+  - {parameter: volume_element}
+- actions:
+  - abortable: true
+    commands:
+    - command: <<executable:damask_grid>> --jobname geom_load --load load.yaml --geom
+        geom.vti --material material.yaml --numerics numerics.yaml
+      rules:
+      - condition: {value.not_equal_to: null}
+        path: inputs.damask_numerics
+      - condition: {value.not_equal_to: 3.0.0-alpha7}
+        default: true
+        path: resources.environments.damask_env.version
+      stderr: stderr.log
+      stdout: stdout.log
+    - command: <<executable:damask_grid>> --jobname geom_load --load load.yaml --geom
+        geom.vti --material material.yaml
+      rules:
+      - condition: {value.equal_to: null}
+        path: inputs.damask_numerics
+      - condition: {value.not_equal_to: 3.0.0-alpha7}
+        default: true
+        path: resources.environments.damask_env.version
+      stderr: stderr.log
+      stdout: stdout.log
+    - command: <<executable:damask_grid>> --load load.yaml --geom geom.vti
+      rules:
+      - condition: {value.equal_to: 3.0.0-alpha7}
+        default: false
+        path: resources.environments.damask_env.version
+      stderr: stderr.log
+      stdout: stdout.log
+    environments:
+    - environment: damask_parse_env
+      scope: {type: processing}
+    - environment: damask_env
+      scope: {type: main}
+    input_file_generators:
+    - from_inputs: [volume_element, initial_conditions]
+      input_file: damask_geom_file
+      script: <<script:damask/write_geom.py>>
+    - from_inputs: [load_case, damask_solver]
+      input_file: damask_load_file
+      script: <<script:damask/write_load.py>>
+    - from_inputs: [volume_element, homogenization, damask_phases, single_crystal_parameters]
+      input_file: damask_material_file
+      script: <<script:damask/write_material.py>>
+    - from_inputs: [damask_numerics]
+      input_file: damask_numerics_file
+      rules:
+      - condition: {value.not_equal_to: null}
+        path: inputs.damask_numerics
+      script: <<script:damask/write_numerics.py>>
+    output_file_parsers:
+      VE_response:
+        from_files: [damask_hdf5_file]
+        inputs: [VE_response_data]
+        script: <<script:damask/extract_damask_HDF5.py>>
+      damask_log:
+        from_files: [damask_stdout_file]
+        script: <<script:damask/read_log.py>>
+      damask_post_processing_result:
+        from_files: [damask_hdf5_file]
+        inputs: [damask_post_processing]
+        script: <<script:damask/process_damask_HDF5.py>>
+      damask_viz_result:
+        from_files: [damask_hdf5_file]
+        generates_files: [damask_viz_files]
+        inputs: [damask_viz]
+        outputs: [VE_response]
+        rules:
+        - condition: {value.not_equal_to: null}
+          path: inputs.damask_viz
+        script: <<script:damask/viz_damask_HDF5.py>>
+      yield_stress:
+        from_files: [damask_hdf5_file]
+        inputs: [calculate_yield_stress, remove_damask_hdf5]
+        outputs: [VE_response]
+        rules:
+        - condition: {value.not_equal_to: null}
+          path: inputs.calculate_yield_stress
+        script: <<script:damask/get_yield_stress.py>>
+  doc: Simulate applying a load case to a volume element.
+  implementation: damask
+  inputs:
+  - {parameter: volume_element}
+  - {parameter: load_case}
+  - {parameter: homogenization}
+  - {parameter: damask_phases}
+  - {parameter: damask_post_processing}
+  - {parameter: VE_response_data}
+  - {default_value: null, parameter: damask_viz}
+  - {default_value: null, parameter: single_crystal_parameters}
+  - {default_value: null, parameter: damask_solver}
+  - {default_value: null, parameter: damask_numerics}
+  - {default_value: null, parameter: calculate_yield_stress}
+  - {default_value: false, parameter: remove_damask_hdf5}
+  - {default_value: null, parameter: initial_conditions}
+  objective: simulate_VE_loading
+  outputs:
+  - {parameter: damask_log}
+  - {parameter: damask_post_processing_result}
+  - {parameter: VE_response}
+  - {parameter: damask_viz_result}
+  - {parameter: yield_stress}
+  save_files: [damask_viz_files]

@@ -1,0 +1,11 @@
+tasks:
+- schema: estimate_modulus
+  inputs:
+    demo_strain:
+    - 0.0
+    - 0.002
+    - 0.004
+    demo_stress_mpa:
+    - 0.0
+    - 420.0
+    - 840.0

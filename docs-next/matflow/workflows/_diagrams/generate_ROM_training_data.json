@@ -1,0 +1,160 @@
+{
+  "format": 1,
+  "title": "ROM training data: three loads and two microstructures",
+  "sources": {
+    "matflow/examples/generate_ROM_training_data.yaml": "a34968ad690c6ca0ae2d51a117387be30a27a2259668c434ccef12699d071d7f",
+    "matflow/workflows/_diagrams/rom-training-components.yaml": "990cb34d0e9dd8761125ae1e810f35c85b20bb205b2b0bcd8c55a4273f841a79"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": "a1d6d60ca12876f4a6886133673507c3247b759a"
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "generate_load_cases_random_exponential",
+      "elements": 1
+    },
+    {
+      "name": "sample_texture_from_CTF_file_mtex_python",
+      "elements": 6
+    },
+    {
+      "name": "generate_volume_element_from_statistics",
+      "elements": 6
+    },
+    {
+      "name": "simulate_VE_loading_damask",
+      "elements": 6
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      3,
+      0
+    ],
+    [
+      0,
+      0,
+      3,
+      1
+    ],
+    [
+      0,
+      0,
+      3,
+      2
+    ],
+    [
+      0,
+      0,
+      3,
+      3
+    ],
+    [
+      0,
+      0,
+      3,
+      4
+    ],
+    [
+      0,
+      0,
+      3,
+      5
+    ],
+    [
+      1,
+      0,
+      2,
+      0
+    ],
+    [
+      1,
+      1,
+      2,
+      1
+    ],
+    [
+      1,
+      2,
+      2,
+      2
+    ],
+    [
+      1,
+      3,
+      2,
+      3
+    ],
+    [
+      1,
+      4,
+      2,
+      4
+    ],
+    [
+      1,
+      5,
+      2,
+      5
+    ],
+    [
+      2,
+      0,
+      3,
+      0
+    ],
+    [
+      2,
+      1,
+      3,
+      1
+    ],
+    [
+      2,
+      2,
+      3,
+      2
+    ],
+    [
+      2,
+      3,
+      3,
+      3
+    ],
+    [
+      2,
+      4,
+      3,
+      4
+    ],
+    [
+      2,
+      5,
+      3,
+      5
+    ]
+  ],
+  "loops": [],
+  "external_inputs": {
+    "demo_data_files": [
+      "posterior.txt",
+      "texture_Al.ctf"
+    ],
+    "resolution": "No external data downloaded or read; posterior.txt replaced by six local shape-only rows"
+  },
+  "planning_assumptions": {
+    "variables": {
+      "num_load_cases": "3",
+      "num_microstructures_per_load_case": "2"
+    },
+    "parameter_file": "posterior.txt",
+    "rows": 6,
+    "columns": 4,
+    "values": "repeated template defaults for structural planning only; not posterior samples"
+  }
+}

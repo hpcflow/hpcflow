@@ -4,6 +4,9 @@
     "data_has_local_changes": false,
     "sha256": {
       "hpcflow/data/workflows/workflow_1.yaml": "c95adc6e0a02d01f0c881ae5e6f0716f201e38b22187cf82a8c543d0be02439a"
+    },
+    "normalized_sha256": {
+      "hpcflow/data/workflows/workflow_1.yaml": "945ed17b649573fe60424e40c01d205daabe9fe4f989ae2cbb7ccd43da0c455d"
     }
   },
   "matflow": {
@@ -13,7 +16,36 @@
       "matflow/data/workflows/generate_volume_element_from_statistics.yaml": "068f9bc71d950243cf237a67a39b80c29460f0de6cc9d2dea83c0c6609d6d584",
       "matflow/data/workflows/sample_texture_random.yaml": "cfa471d65f58456d16da7520ad1ae6951b86476853ce6bb28103a4c4736b7921",
       "matflow/data/workflows/tension_DAMASK_Al.yaml": "904917456c0e0a168d1a139ebb3fdffe47599ebac31117ce2be888c8db1be2e5",
-      "matflow/data/workflows/subset_simulation_toy_model.yaml": "2fda39bbe24943af4f59fde4b608eda0bf9eb8d8763416770b589f5ecb2e0139"
+      "matflow/data/workflows/subset_simulation_toy_model.yaml": "2fda39bbe24943af4f59fde4b608eda0bf9eb8d8763416770b589f5ecb2e0139",
+      "matflow/data/workflows/modify_volume_element_grid_size.yaml": "257d9dad940e428dffc73b79b93f093f06ad7983096268a1bac2a8817e923053",
+      "matflow/data/workflows/sample_texture_model_ODF.yaml": "cf1bba645f5e8e1fb9f26d26f7e4e1075b45fe80d0b4ff96d60315e7d675d28d",
+      "matflow/data/workflows/sample_texture_CTF_file.yaml": "db2102e7cc2b8029012a21890d246583dd767452e3317ebdb45319c303892e4d",
+      "matflow/data/workflows/read_tensile_test_CSV.yaml": "363c19e6531c69fe555275b0a8570edc93967637c11ec27645ffc30ac266664b",
+      "matflow/data/workflows/lm_fit_toy_model.yaml": "01647aad74f5ffd5f82aec27c789cd3a607d4851de901c44144b4549c49f742f",
+      "matflow/data/workflows/grain_growth_random_voronoi.yaml": "eae0ead1220f6ceab2b312689cd4f525fe78dcb364ce75e04e1e0c1aa0bcc728",
+      "matflow/data/workflows/fit_single_crystal_parameters.yaml": "b4eec1947eacd117747b0c70ed9144ff412cdaf1772f9183391ab1df145d2015",
+      "matflow/data/workflows/generate_ROM_training_data.yaml": "a34968ad690c6ca0ae2d51a117387be30a27a2259668c434ccef12699d071d7f",
+      "matflow/data/workflows/subset_simulation_DAMASK_Mg_DA.yaml": "fde63321ff399940b36642a797774f2df73d496ae88d3435c66c9f9758546ac1"
+    },
+    "normalized_sha256": {
+      "matflow/data/workflows/generate_volume_element_from_statistics.yaml": "e6b52dacd6b6c0a6d6ba64d6d5d610c1024eb697eff8703f2f8783225ff6e554",
+      "matflow/data/workflows/sample_texture_random.yaml": "c3d100072f56ca39bd5024df621d44def8b58c924829600e4759fac6f311cd0c",
+      "matflow/data/workflows/tension_DAMASK_Al.yaml": "bab124d64e00c815b4fcaddc62013809672f84eb6da915c3ead68badb8fe4413",
+      "matflow/data/workflows/subset_simulation_toy_model.yaml": "1ca8fc7e8700d1395f2981388654138a5d454ee6caa484c1f66dc8f242565ba0",
+      "matflow/data/workflows/modify_volume_element_grid_size.yaml": "257d9dad940e428dffc73b79b93f093f06ad7983096268a1bac2a8817e923053",
+      "matflow/data/workflows/sample_texture_model_ODF.yaml": "cf1bba645f5e8e1fb9f26d26f7e4e1075b45fe80d0b4ff96d60315e7d675d28d",
+      "matflow/data/workflows/sample_texture_CTF_file.yaml": "db2102e7cc2b8029012a21890d246583dd767452e3317ebdb45319c303892e4d",
+      "matflow/data/workflows/read_tensile_test_CSV.yaml": "363c19e6531c69fe555275b0a8570edc93967637c11ec27645ffc30ac266664b",
+      "matflow/data/workflows/lm_fit_toy_model.yaml": "01647aad74f5ffd5f82aec27c789cd3a607d4851de901c44144b4549c49f742f",
+      "matflow/data/workflows/grain_growth_random_voronoi.yaml": "eae0ead1220f6ceab2b312689cd4f525fe78dcb364ce75e04e1e0c1aa0bcc728",
+      "matflow/data/workflows/fit_single_crystal_parameters.yaml": "b4eec1947eacd117747b0c70ed9144ff412cdaf1772f9183391ab1df145d2015",
+      "matflow/data/workflows/generate_ROM_training_data.yaml": "a34968ad690c6ca0ae2d51a117387be30a27a2259668c434ccef12699d071d7f",
+      "matflow/data/workflows/subset_simulation_DAMASK_Mg_DA.yaml": "fde63321ff399940b36642a797774f2df73d496ae88d3435c66c9f9758546ac1"
+    },
+    "workflow_revisions": {
+      "matflow/data/workflows/fit_single_crystal_parameters.yaml": "a1d6d60ca12876f4a6886133673507c3247b759a",
+      "matflow/data/workflows/generate_ROM_training_data.yaml": "a1d6d60ca12876f4a6886133673507c3247b759a",
+      "matflow/data/workflows/subset_simulation_DAMASK_Mg_DA.yaml": "a1d6d60ca12876f4a6886133673507c3247b759a"
     }
   }
 }

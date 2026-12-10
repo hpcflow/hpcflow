@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "title": "Numbers: all combinations",
+  "sources": {
+    "hpcflow/examples/numbers/numbers.yaml": "78d9acced0ab2547bad703f9fa6dfa1ac4804a7d3d97af9e25a75c060e800bd2",
+    "hpcflow/examples/numbers/combined.yaml": "ee74bc9d81719ffb16294323b0e811ab5bff60b243a899c18fcbf345486cc18c"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": null
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "generate_numbers",
+      "elements": 4
+    },
+    {
+      "name": "square_numbers",
+      "elements": 4
+    },
+    {
+      "name": "summarise_numbers",
+      "elements": 4
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      1,
+      1,
+      1
+    ],
+    [
+      0,
+      2,
+      1,
+      2
+    ],
+    [
+      0,
+      3,
+      1,
+      3
+    ],
+    [
+      1,
+      0,
+      2,
+      0
+    ],
+    [
+      1,
+      1,
+      2,
+      1
+    ],
+    [
+      1,
+      2,
+      2,
+      2
+    ],
+    [
+      1,
+      3,
+      2,
+      3
+    ]
+  ],
+  "loops": []
+}

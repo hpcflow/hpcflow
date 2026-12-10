@@ -9,12 +9,23 @@
 .sidebar-section-title { padding: 1rem var(--sidebar-item-spacing-horizontal) .5rem; font-weight: 700; }
 .sidebar-section-title a { color: var(--color-brand-primary); text-decoration: none; }
 .sidebar-section-title a:hover, .sidebar-section-title a[aria-current] { text-decoration: underline; }
+/* Widen desktop navigation while keeping Furo's mobile drawer unchanged. */
+@media (min-width: 63.01em) {
+  .sidebar-drawer { min-width: 20em; }
+  .sidebar-container { width: 20em; }
+}
 .hero-kicker { color: var(--color-brand-primary); text-transform: uppercase; letter-spacing: .15em; font-weight: 700; font-size: .8rem; }
 .sd-card { border-radius: .65rem; box-shadow: none; }
 .sd-card:hover { border-color: var(--color-brand-primary); }
 article h1 { letter-spacing: -.035em; }
 .workflow-map { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin: 1.8rem 0; }
 .workflow-map span { border: 1px solid var(--color-background-border); border-radius: .5rem; padding: .75rem 1rem; background: var(--color-background-secondary); }
+.task-input-docs .valida-tree.condition { color: var(--color-foreground-muted); font-size: .8em; overflow-wrap: anywhere; margin: .5rem 0; }
+.task-input-docs .valida-tree.type-name, .task-input-docs .valida-tree.list-type-name { font-weight: 600; }
+.task-input-docs .valida-tree.node .valida-tree.node { border-left: 2px solid var(--color-background-border); padding-left: 1rem; }
+.workflow-diagram { min-width: 0; max-width: 100%; overflow-x: auto; }
+.workflow-diagram img, .workflow-diagram > svg { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; height: auto; border: 1px solid var(--color-background-border); border-radius: .5rem; background: var(--color-background-primary, white); }
+.workflow-diagram-help { color: var(--color-foreground-muted); font-size: .9rem; }
 @media (max-width: 720px) {
   .section-nav { gap: .8rem; }
   .section-nav .project-home { width: 100%; }

@@ -1,5 +1,8 @@
-Write a task schema
-===================
+Write a task from scratch
+=========================
+
+This optional exercise starts a new template. To understand the existing
+first-run demo instead, continue with :doc:`features/tasks`.
 
 This example keeps both a reusable task schema and its use in one file.
 The command ``echo`` works in the usual Bash and PowerShell setups; choose a

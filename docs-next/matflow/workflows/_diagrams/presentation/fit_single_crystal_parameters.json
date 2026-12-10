@@ -1,0 +1,11 @@
+{
+  "task_labels": {
+    "generate_microstructure_seeds_from_random": "Generate microstructure seeds",
+    "generate_volume_element_from_voronoi": "Generate volume element",
+    "read_tensile_test_from_CSV": "Read tensile-test data",
+    "simulate_VE_loading_damask": "Simulate perturbed parameters",
+    "fit_single_crystal_parameters": "Update crystal parameters"
+  },
+  "loop_labels": {"loop_1": "Crystal fitting"},
+  "termination_labels": {"loop_1": "Stop when converged"}
+}

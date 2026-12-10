@@ -1,0 +1,30 @@
+name: volume-statistics-texture
+tasks:
+  - schema: generate_volume_element_from_statistics
+    inputs:
+      grid_size:
+        - 32
+        - 32
+        - 32
+      size:
+        - 1
+        - 1
+        - 1
+      phase_statistics:
+        - type: primary
+          name: Al
+          crystal_structure: cubic
+          volume_fraction: 1.0
+          size_distribution:
+            ESD_mean: 0.5
+            ESD_log_stddev: 0.05
+            num_bins: 10
+          ODF:
+            presets:
+              - name: cube
+                weight: 100000
+                sigma: 2
+              - name: goss
+                weight: 200000
+                sigma: 1
+      assign_orientations_directly: false

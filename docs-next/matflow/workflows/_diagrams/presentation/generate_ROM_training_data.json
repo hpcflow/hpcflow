@@ -1,0 +1,8 @@
+{
+  "task_labels": {
+    "generate_load_cases_random_exponential": "Generate load cases",
+    "sample_texture_from_CTF_file_mtex_python": "Sample EBSD orientations",
+    "generate_volume_element_from_statistics": "Generate microstructures",
+    "simulate_VE_loading_damask": "Simulate loading cases"
+  }
+}

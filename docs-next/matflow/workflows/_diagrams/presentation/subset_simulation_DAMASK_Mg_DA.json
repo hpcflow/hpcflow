@@ -1,0 +1,29 @@
+{
+  "task_labels": {
+    "sample_direct_MC": "Sample initial states",
+    "generate_volume_element_from_voronoi_random_variates_1": "Generate fine-grid VE",
+    "simulate_VE_loading_damask_1": "Simulate initial samples",
+    "evaluate_yield_stress_limit_state_1": "Evaluate initial limit state",
+    "collate_results": "Define subset threshold",
+    "initialise_markov_chains": "Initialise Markov chains",
+    "generate_volume_element_from_voronoi_random_variates_2": "Generate coarse-grid VE",
+    "simulate_VE_loading_damask_2": "Simulate coarse initial states",
+    "evaluate_yield_stress_limit_state_2": "Evaluate coarse initial states",
+    "generate_next_state": "Propose next state",
+    "generate_volume_element_from_voronoi_random_variates_3": "Generate coarse trial VE",
+    "simulate_VE_loading_damask_3": "Simulate coarse trial states",
+    "evaluate_yield_stress_limit_state_3": "Evaluate coarse trial states",
+    "increment_sub_chain": "Advance coarse sub-chain",
+    "check_sub_chain": "Check sub-chain endpoint",
+    "generate_volume_element_from_voronoi_random_variates_4": "Generate fine trial VE",
+    "simulate_VE_loading_damask_4": "Simulate fine trial states",
+    "evaluate_yield_stress_limit_state_4": "Evaluate fine trial states",
+    "increment_chain_RST": "Advance Markov chain"
+  },
+  "loop_labels": {
+    "sub_chain": "Coarse sub-chain",
+    "markov_chain_state": "Markov chain states",
+    "levels": "Subset levels"
+  },
+  "termination_labels": {"levels": "Stop when finished"}
+}

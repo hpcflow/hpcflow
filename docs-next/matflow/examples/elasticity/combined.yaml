@@ -1,0 +1,10 @@
+  - schema: elastic_response
+    inputs:
+      demo_count: 3
+    sequences:
+      - path: inputs.demo_youngs_modulus_gpa
+        values: [70, 210]
+        nesting_order: 0
+      - path: inputs.demo_strain_max
+        values: [0.002, 0.004]
+        nesting_order: 1

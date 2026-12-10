@@ -1,36 +1,60 @@
-A first local workflow
-======================
+Run a minimal shell task
+========================
 
-**Theme:** Getting started
+**Theme:** :doc:`local-workflows`. **Software:** hpcflow and a supported local shell.
+**Validation:** repository snapshot; execution has not been rechecked for this page.
 
-A small, OS-agnostic task using a built-in test schema. Use this to check basic submission before integrating another tool.
+Inspect the smallest gallery template: a single built-in test schema with one
+input. The ``test_t1_conditional_OS`` schema chooses a Bash or PowerShell action
+according to the operating system. It adds 100 to ``p1`` and captures the result
+as ``p2``; the snapshot's ``p1: 101`` therefore gives an expected ``p2`` of 201.
 
-Run the example
+This is useful for understanding basic submission with a built-in schema. Use
+:doc:`numbers` for a self-contained multi-task calculation that you can adapt
+without depending on a test-schema name.
+
+Workflow diagram
+----------------
+
+.. workflow-diagram:: workflow_1
+   :alt: Task and element dependency diagram: One task, one element, and no upstream task dependencies.
+   :class: workflow-diagram
+
+   One task, one element, and no upstream task dependencies.
+
+:download:`Open full-size SVG <_diagrams/workflow_1.svg>` |
+:download:`Resolved graph data <_diagrams/workflow_1.json>`
+
+Run and inspect
 ---------------
 
-Check the environments required by each schema in the YAML. Confirm the installed
-version lists this demo before using its name:
+After installing and configuring hpcflow, download the template below into a
+writable working directory. Check its selected schema exists in your installed
+version before submission:
 
 .. code-block:: console
 
-   hpcflow demo-workflow --list
-   hpcflow demo-workflow copy workflow_1.yaml .
-   hpcflow go workflow_1.yaml
-   hpcflow show -f
+   hpcflow go workflow_1.yaml --name shell-gallery --wait
+   hpcflow show -1 --outputs
+   hpcflow show -1 -f
 
-The gallery is a snapshot of the local source tree, so a released package may have
-different demos or schema requirements. A source snapshot is not an execution test.
-Review input paths and workload size before submitting it.
+The output table should identify the saved ``p2`` value. If it is unset, inspect
+task status and the generated jobscript's output/error files. See
+:doc:`../user-guide/workflow-structure` for their locations.
 
-Inspect the template
---------------------
+What to change
+--------------
 
-:download:`Download YAML <../examples/workflow_1.yaml>` · `Upstream source <https://github.com/hpcflow/hpcflow/blob/7aa0b37c444a3850c1d30e7d1fccc3f2696aeb66/hpcflow/data/workflows/workflow_1.yaml>`_
+Change ``p1`` and predict ``p2`` by adding 100. Keep the original template for
+comparison and submit another copy with an unused workflow name. This example
+has one task and one element; it does not demonstrate data propagation or
+parallel execution. Continue with :doc:`numbers` for connected tasks, or
+:doc:`parameter-sweeps` for multiple cases.
 
-The downloadable file preserves the local checkout, including any uncommitted edits;
-the upstream link points to the recorded commit.
+Template and source
+-------------------
+
+.. include:: _sources/workflow_1.rst.inc
 
 .. literalinclude:: ../examples/workflow_1.yaml
    :language: yaml
-
-Continue with :doc:`../user-guide/workflow-structure` to locate results.

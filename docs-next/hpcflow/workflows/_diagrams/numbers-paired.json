@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "title": "Numbers: paired cases",
+  "sources": {
+    "hpcflow/examples/numbers/numbers.yaml": "78d9acced0ab2547bad703f9fa6dfa1ac4804a7d3d97af9e25a75c060e800bd2",
+    "hpcflow/examples/numbers/paired.yaml": "82a456e25f8c6d18f8197e4769ac86201e70d1f3980ebee0ee73a34cab109f51"
+  },
+  "resolver": {
+    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
+    "engine_version": "0.5.0a8",
+    "component_commit": null
+  },
+  "scope": "initial element iteration; no tasks executed or submitted",
+  "tasks": [
+    {
+      "name": "generate_numbers",
+      "elements": 2
+    },
+    {
+      "name": "square_numbers",
+      "elements": 2
+    },
+    {
+      "name": "summarise_numbers",
+      "elements": 2
+    }
+  ],
+  "edges": [
+    [
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      1,
+      1,
+      1
+    ],
+    [
+      1,
+      0,
+      2,
+      0
+    ],
+    [
+      1,
+      1,
+      2,
+      1
+    ]
+  ],
+  "loops": []
+}

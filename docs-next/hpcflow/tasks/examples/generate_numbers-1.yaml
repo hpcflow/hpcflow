@@ -1,0 +1,6 @@
+tasks:
+- schema: generate_numbers
+  inputs:
+    demo_start: 0
+    demo_step: 1
+    demo_count: 3

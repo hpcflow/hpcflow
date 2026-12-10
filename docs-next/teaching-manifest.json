@@ -1,0 +1,25 @@
+{
+  "hpcflow": {
+    "repository": "hpcflow/hpcflow",
+    "commit": "ca0cc0e4cd9ae96b30cb3b6d101e2dde7c0d8f83",
+    "local_changes": false,
+    "demo": "numbers",
+    "sha256": {
+      "generate_numbers.py": "d53850edf459eaa72b0e00c9744d7cf1540e5835071f90fd5b33dcbc59a0395c",
+      "numbers.yaml": "78d9acced0ab2547bad703f9fa6dfa1ac4804a7d3d97af9e25a75c060e800bd2",
+      "square_numbers.py": "d44646246d2fb4b5388ceaff2c6bbf865708d764e626e0857c13cd557df613dd",
+      "summarise_numbers.py": "d400591887bcfff02cced26c517c73e424720b23331ed57d980f63fcbc8406a4"
+    }
+  },
+  "matflow": {
+    "repository": "hpcflow/matflow",
+    "commit": "a0566f04dede380c75a337cd2989003d1c94328b",
+    "local_changes": false,
+    "demo": "elasticity",
+    "sha256": {
+      "elastic_response.py": "0e75aae855236087b3ebdec09030283a5b13539d083d387320ae7adcd3b7e97c",
+      "elasticity.yaml": "eea643f475cc21c0ae9da5acb0e5943bfa19448f462edca57a4149b2bde013e9",
+      "estimate_modulus.py": "826240473856cf5fa453e496c272541b156617f29f4fed25ca8667d659e8ffcf"
+    }
+  }
+}
