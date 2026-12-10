@@ -11,6 +11,9 @@ packages = [
     { include = "hpcflow" }
 ]
 exclude = ["hpcflow/data/demo_data"]
+include = [
+    { path = "hpcflow/sdk/data/workflow_diagrams.js", format = ["sdist", "wheel"] }
+]
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.14"
