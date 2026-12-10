@@ -319,6 +319,10 @@ connections. The JSON retains all initial element links. Loop bands and dashed
 return arrows describe configured control flow, not inferred parameter edges;
 later iterations and stopping behaviour are not expanded.
 
+Element columns use a fixed spacing for every row, centred on the same axis.
+An abbreviated row reserves one column for the ellipsis instead of stretching
+its markers to fill the available width.
+
 Diagram labels can be customised in
 `workflows/_diagrams/presentation/NAME.json`, using `task_labels`, `loop_labels`
 and `termination_labels` mappings. These files are independent of the exported
