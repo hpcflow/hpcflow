@@ -1,4 +1,40 @@
 
+<a name="v0.5.0"></a>
+## [v0.5.0](https://github.com/hpcflow/hpcflow/compare/v0.4.0...v0.5.0) - 2026.12.09
+
+### ⚡ Performance Improvements
+
+* avoid repeated array-output chunk decompression
+
+### ✨ Features
+
+* support directory demos and display workflow output tables
+* add local Python environment verification
+* add remote import directory for config and env imports
+* add environment recipe import
+
+### 🐛 Bug Fixes
+
+* use the build virtualenv for frozen Python-check tests
+* retain demo scripts and verify Python in frozen builds
+* trigger releases from accepted branch pushes
+* make Python environment setup repeatable
+* resolve local snippets relative to workflow templates
+* support shared inodes in JSONLikeDirSnapShot.to_json_like
+* separate chunk index variables for type checking
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* update binary download links file [skip ci]
+* update binary download links file [skip ci]
+* update binary download links file [skip ci]
+* update binary download links file [skip ci]
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group with 2 updates
+* **deps-dev:** bump the pip-dependencies group across 1 directory with 6 updates
+
+
 <a name="v0.4.0"></a>
 ## [v0.4.0](https://github.com/hpcflow/hpcflow/compare/v0.3.0...v0.4.0) - 2026.11.19
 
