@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from docutils import nodes
 from docutils.parsers.rst.directives.misc import Include
+from sphinx.util.docutils import SphinxDirective
 from sphinx.errors import ConfigError
 
 ROOT = Path(__file__).resolve().parent
@@ -92,10 +94,25 @@ class SharedInclude(Include):
         return super().run()
 
 
+class StaticSVG(SphinxDirective):
+    """Embed a shared SVG inline so it inherits the documentation theme."""
+
+    required_arguments = 1
+
+    def run(self):
+        root = (ROOT / "_static").resolve()
+        path = (root / self.arguments[0]).resolve()
+        if path.suffix != ".svg" or not path.is_relative_to(root):
+            raise self.error("Static SVGs must be SVG files inside docs-next/_static.")
+        self.env.note_dependency(str(path))
+        return [nodes.raw("", path.read_text(encoding="utf-8"), format="html")]
+
+
 def setup(app):
     app.add_config_value("shared_docs_root", "", "env", types=[str])
     app.add_config_value("shared_docs_snapshot", "", "env", types=[str])
     app.add_directive("shared-include", SharedInclude)
+    app.add_directive("static-svg", StaticSVG)
     app.connect("config-inited", initialise)
     app.connect("builder-inited", prepare_downloads)
     return {"parallel_read_safe": True, "parallel_write_safe": True}

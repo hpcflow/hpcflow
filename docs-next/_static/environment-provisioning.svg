@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="ep-diagram" viewBox="0 0 1080 1120" role="img" aria-labelledby="ep-title ep-desc">
+  <title id="ep-title">Environment provisioning: requirements, recipes and site policy</title>
+  <desc id="ep-desc">An environment is the named execution interface requested by tasks. A catalogue describes available implementations: recipes for providing software. Explicit requirements, the catalogue and site preferences feed a resolver. It selects a compatible implementation, then creates or reuses a concrete installation using vendored UV and a hashed lock, provisions a digest-pinned Docker image, or imports an existing definition. Python installations and Docker entrypoints are checked before registration. Results are named executable definitions and resolution records containing recipes, locks, hashes and verification. Workflow requirement collection and automatic record attachment are future work.</desc>
+  <style>
+    .ep-diagram { width:100%; height:auto; display:block; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; --ep-bg:var(--color-background-primary,#fff); --ep-panel:var(--color-background-secondary,#f3f6f8); --ep-text:var(--color-foreground-primary,#223548); --ep-muted:var(--color-foreground-secondary,#566879); --ep-border:var(--color-background-border,#d4dfe6); --ep-line:var(--color-foreground-secondary,#566879); --ep-teal:#168077; --ep-purple:#8054b2; --ep-blue:#3179ae; }
+    body[data-theme="dark"] .ep-diagram { --ep-teal:#75d2c6; --ep-purple:#c6a0ec; --ep-blue:#85bde8; }
+    @media (prefers-color-scheme:dark) {
+      :root.ep-diagram { --ep-bg:#13171e; --ep-panel:#1c232d; --ep-text:#e1e8ef; --ep-muted:#acbac9; --ep-border:#3a4756; --ep-line:#acbac9; }
+      :root.ep-diagram, body:not([data-theme="light"]) .ep-diagram { --ep-teal:#75d2c6; --ep-purple:#c6a0ec; --ep-blue:#85bde8; }
+    }
+    .ep-diagram text { fill:var(--ep-text); }
+    .ep-diagram .heading { font-size:30px; font-weight:650; }
+    .ep-diagram .title { font-size:23px; font-weight:650; }
+    .ep-diagram .body { font-size:20px; }
+    .ep-diagram .small { font-size:18px; fill:var(--ep-muted); }
+    .ep-diagram .label { font-size:17px; font-weight:650; letter-spacing:1px; }
+    .ep-diagram .code { font-family:ui-monospace,"Cascadia Code",Consolas,monospace; font-size:19px; }
+    .ep-diagram .panel { fill:var(--ep-panel); stroke:var(--ep-border); stroke-width:1.5; }
+    .ep-diagram .arrow { fill:none; stroke:var(--ep-line); stroke-width:2.4; stroke-linejoin:round; marker-end:url(#ep-arrow); }
+    .ep-diagram .merge { fill:none; stroke:var(--ep-line); stroke-width:2.4; stroke-linejoin:round; }
+    .ep-diagram .teal { fill:var(--ep-teal); }
+    .ep-diagram .purple { fill:var(--ep-purple); }
+    .ep-diagram .blue { fill:var(--ep-blue); }
+  </style>
+  <defs><marker id="ep-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="var(--ep-line)" stroke-width="1.6"/></marker></defs>
+  <rect width="1080" height="1120" rx="12" fill="var(--ep-bg)"/>
+  <text x="32" y="47" class="heading">From software requirements to execution environments</text>
+  <text x="32" y="82" class="body small">Keep what a workflow needs separate from how a site provides it.</text>
+
+  <g>
+    <rect class="panel" x="32" y="120" width="320" height="228" rx="10"/>
+    <rect class="teal" x="32" y="136" width="4" height="43"/>
+    <text x="54" y="153" class="label teal">WORKFLOW / CALLER</text>
+    <text x="54" y="191" class="title">Required environments</text>
+    <text x="54" y="228" class="code">damask_parse_env</text>
+    <text x="54" y="259" class="body">Version + executable labels</text>
+    <text x="54" y="311" class="small">Logical names used by tasks</text>
+  </g>
+  <g>
+    <rect class="panel" x="380" y="120" width="320" height="228" rx="10"/>
+    <rect class="purple" x="380" y="136" width="4" height="43"/>
+    <text x="402" y="153" class="label purple">APPLICATION</text>
+    <text x="402" y="191" class="title">Built-in catalogue</text>
+    <text x="402" y="228" class="code">app/data/env_impl/</text>
+    <text x="402" y="259" class="body">Implementations + locks</text>
+    <text x="402" y="311" class="small">Or a workflow bundle</text>
+  </g>
+  <g>
+    <rect class="panel" x="728" y="120" width="320" height="228" rx="10"/>
+    <rect class="blue" x="728" y="136" width="4" height="43"/>
+    <text x="750" y="153" class="label blue">SITE</text>
+    <text x="750" y="191" class="title">Site preferences</text>
+    <text x="750" y="228" class="code">e.g. matflow-configs</text>
+    <text x="750" y="259" class="body">Implementation preferences</text>
+    <text x="750" y="290" class="body">Module setup + install path</text>
+  </g>
+
+  <path class="merge" d="M192 348 V382 H888 V348 M540 348 V382"/>
+  <path class="arrow" d="M540 382 V417"/>
+  <g text-anchor="middle">
+    <rect class="panel" x="240" y="420" width="600" height="122" rx="10"/>
+    <text x="540" y="459" class="title">Select an implementation</text>
+    <text x="540" y="492" class="body">Match version, platform and site preferences</text>
+    <text x="540" y="520" class="small">Stop if requirements conflict or a version is ambiguous</text>
+  </g>
+  <path class="arrow" d="M540 542 V579"/>
+  <g text-anchor="middle">
+    <rect class="panel" x="240" y="582" width="600" height="146" rx="10"/>
+    <text x="540" y="622" class="title">Create or reuse an installation</text>
+    <text x="540" y="657" class="body">UV virtualenv, or a cached Docker image</text>
+    <text x="540" y="687" class="body">Import can register existing software</text>
+    <text x="540" y="713" class="small">Several environments can share one installation</text>
+  </g>
+  <path class="arrow" d="M540 728 V765"/>
+  <g text-anchor="middle">
+    <rect class="panel" x="240" y="768" width="600" height="122" rx="10"/>
+    <text x="540" y="808" class="title">Verify, then register environments</text>
+    <text x="540" y="842" class="body">Python imports / app version, or Docker entrypoint</text>
+    <text x="540" y="869" class="small">Imported definitions are recorded as unverified</text>
+  </g>
+  <path class="merge" d="M540 890 V916 H290 M540 916 H790"/>
+  <path class="arrow" d="M290 916 V945"/>
+  <path class="arrow" d="M790 916 V945"/>
+  <g text-anchor="middle">
+    <rect class="panel" x="80" y="948" width="420" height="114" rx="10"/>
+    <text x="290" y="987" class="title">Registered environments</text>
+    <text x="290" y="1020" class="body">Names &#8594; setup + executables</text>
+    <text x="290" y="1047" class="small">Available to workflow execution</text>
+    <rect class="panel" x="580" y="948" width="420" height="114" rx="10"/>
+    <text x="790" y="987" class="title">Resolution records</text>
+    <text x="790" y="1020" class="body">Recipe, lock, hashes + verification</text>
+    <text x="790" y="1047" class="small">Archive with a workflow explicitly</text>
+  </g>
+  <text x="540" y="1102" text-anchor="middle" class="small">Explicit setup / provisioning only &#183; Loading a template does not install software</text>
+</svg>

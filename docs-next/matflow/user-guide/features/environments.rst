@@ -8,3 +8,6 @@ for built-in component definitions.
 
 The `existing how-to guides <https://docs.matflow.io/stable/user/how_to/index.html>`_
 contain the detailed syntax while it is being migrated.
+
+See :doc:`../../install/provisioning` for a diagram of the environment-provisioning
+model in development.

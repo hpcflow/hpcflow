@@ -46,4 +46,5 @@ login node with network access. Configure the scheduler before submitting produc
 
    configure
    environments
+   provisioning
    updating
