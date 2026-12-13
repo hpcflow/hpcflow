@@ -506,6 +506,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         Directory for Jinja templates.
     workflows_dir:
         Directory for workflows.
+    env_implementations_dir:
+        Package-relative directory containing the built-in provisioning catalogue.
     data_manifest_dir:
         Directory that contains JSON manifest files for the demonstration data
         ("data.json") and built-in program data ("programs.json").
@@ -568,6 +570,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         encoders: Callable | None = None,
         decoders: Callable | None = None,
         remote_import_dir: str | None = None,
+        env_implementations_dir: str = "data.env_impl",
     ):
         SDK_logger.info(f"Generating {self.__class__.__name__} {name!r}.")
 
@@ -589,6 +592,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         self.config_options = config_options
         #: Base URL for remote configuration and environment imports.
         self.remote_import_dir = remote_import_dir
+        #: Package-relative directory containing built-in environment recipes and locks.
+        self.env_implementations_dir = env_implementations_dir
         #: Arguments for pytest.
         self.pytest_args = pytest_args
         #: Directory for scripts.
@@ -4197,6 +4202,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         if isinstance(import_dir, Path):
             return str(import_dir.joinpath(*relative_path.split("/")))
         return f"{import_dir.rstrip('/')}/{relative_path}"
+
+    def provision_environments(
+        self, source: str | Path = "builtin://env_impl.yaml", **options: Any
+    ) -> list[dict[str, Any]]:
+        """Plan or provision execution environments from a site-owned manifest."""
+        from hpcflow.sdk.env_impl import provision_environments
+
+        return provision_environments(self, source, **options)
+
+    def setup_site(self, site: str, **options: Any) -> dict[str, Any]:
+        """Import site configuration and apply its environment implementation preferences."""
+        from hpcflow.sdk.env_impl import setup_site
+
+        return setup_site(self, site, **options)
 
     def import_env_from_file(
         self,

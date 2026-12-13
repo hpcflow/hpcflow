@@ -5,6 +5,8 @@ A collection of submissions to a scheduler, generated from a workflow.
 from __future__ import annotations
 from collections import defaultdict
 import shutil
+import copy
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 from textwrap import indent
@@ -204,6 +206,27 @@ class Submission(JSONLike):
                 raise MissingEnvironmentError(env_spec) from None
             else:
                 if env_i not in envs:
+                    if env_i.provisioning is not None:
+                        from hpcflow.sdk.env_impl.editable import EditableSource
+
+                        snapshot = copy.deepcopy(env_i.provisioning)
+                        sources = snapshot.get("installation", {}).get(
+                            "editable_sources", []
+                        )
+                        snapshot["submission"] = {
+                            "captured_at": datetime.now(timezone.utc).isoformat(),
+                            "editable_sources": [
+                                EditableSource(
+                                    source["package"], Path(source["path"])
+                                ).provenance()
+                                for source in sources
+                            ],
+                        }
+                        # Keep prior submissions and the configured definition independent.
+                        env_data = env_i.to_json_like()[0]
+                        assert isinstance(env_data, dict)
+                        env_i = self._app.Environment.from_json_like(env_data)
+                        env_i.provisioning = snapshot
                     envs.append(env_i)
 
             for exec_i_lab, js_idx_set in exec_js.items():

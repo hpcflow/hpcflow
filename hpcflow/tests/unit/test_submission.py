@@ -540,3 +540,59 @@ def test_scheduler_config_defaults(modifiable_config, tmp_path) -> None:
         "shebang_executable": ["/bin/bash"]
     }
     assert sub.jobscripts[1].resources.scheduler_args == {"shebang_executable": ["bash"]}
+
+
+def test_submission_snapshots_provisioning_and_refreshes_git(
+    tmp_path, reload_template_components, monkeypatch
+) -> None:
+    from hpcflow.sdk.env_impl.editable import EditableSource
+
+    state = {"revision": "provisioned-revision", "dirty": False}
+
+    def provenance(source):
+        return {**source.identity(), "mutable": True, **state}
+
+    monkeypatch.setattr(EditableSource, "provenance", provenance)
+    original = {
+        "installation": {
+            "editable_sources": [
+                {
+                    "package": "formable",
+                    "path": str(tmp_path),
+                    "revision": "provisioned-revision",
+                }
+            ]
+        },
+        "recipe": {"lock": "preserved"},
+    }
+    env = hf.Environment(name="snapshot_env", provisioning=original)
+    hf.envs.add_object(env)
+    schema = hf.TaskSchema(
+        objective="snapshot_test",
+        actions=[
+            hf.Action(
+                environments=[hf.ActionEnvironment(environment=env.name)],
+                commands=[hf.Command(command="echo test")],
+            )
+        ],
+    )
+    template = hf.WorkflowTemplate(name="snapshot", tasks=[hf.Task(schema=schema)])
+    wk = hf.Workflow.from_template(template, path=tmp_path)
+    state.update(revision="submission-revision", dirty=True)
+    wk.add_submission()
+    first = wk.submissions[0].environments.get(name=env.name).provisioning
+    assert first is not None and env.provisioning is not None
+    assert first["submission"]["editable_sources"][0]["revision"] == "submission-revision"
+    assert first["submission"]["editable_sources"][0]["dirty"] is True
+    assert "submission" not in env.provisioning
+    assert first["installation"] == original["installation"]
+    state.update(revision="later-revision", dirty=False)
+    wk.add_task(hf.Task(schema=schema))
+    wk.add_submission()
+    second = wk.submissions[1].environments.get(name=env.name).provisioning
+    assert second is not None
+    assert second["submission"]["editable_sources"][0]["revision"] == "later-revision"
+    # Reopen from disk: the first submission remains a standalone snapshot.
+    reopened = hf.Workflow(wk.path)
+    saved = reopened.submissions[0].environments.get(name=env.name).provisioning
+    assert saved == first

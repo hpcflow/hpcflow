@@ -347,3 +347,72 @@
                 values: 
                   - "1.2.2"
                   - 1.2.3-alpha
+
+    Provision execution environments
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    Environment provisioning can create and verify Python execution environments
+    before registering their definitions. It uses a private, pinned UV executable
+    by default and a site-maintained requirements lock containing package hashes.
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision provisioning/site.yaml --remote --dry-run
+        {{ app_package_name }} env provision provisioning/site.yaml --remote
+
+    A site profile can select implementations and combine configuration import with
+    provisioning:
+
+    .. code-block:: console
+
+        {{ app_package_name }} setup cambridge-CSD3 --dry-run
+        {{ app_package_name }} setup cambridge-CSD3
+
+    This requires provisioning metadata in the site's configuration repository.
+    Existing profiles without that metadata import configuration only and report
+    that no provisioning plan is present. The initial CSD3 profile still needs this
+    metadata and curated locks.
+
+    Use ``--profile PATH`` to try a local site profile and ``--root PATH`` to select
+    a persistent installation directory accessible from compute nodes. Repeat runs
+    reuse unchanged installations and verify them again. Conflicting definitions
+    require ``--replace``. The check runs on the current machine; it does not submit
+    a scheduler job or verify external solvers.
+
+    Provisioning manifests and site profiles can contain commands which run during
+    setup and workflow execution. Use trusted sources, as with environment imports.
+
+    Applications can also ship a catalogue under ``data/env_impl``. Select a named
+    version from that catalogue without specifying a source file:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision --name damask_parse_env --specifier version 3.0.0a7 --dry-run
+
+    This requires the application to provide that definition and its lock files.
+    Several environment names may share one installation. Successful provisioning
+    returns a resolution record containing the selected recipe, dependency lock,
+    hashes and verification report. Archive that record with the workflow when
+    retaining its execution provenance; automatic attachment is not yet available.
+
+    For checkout-based development and CI, a UV environment can use the application
+    and SDK sources being tested:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision --name python_env --editable /path/to/app
+
+    Repeat ``--editable PATH`` for each project, including the SDK and dependencies
+    such as Formable. Names are read from project metadata. The hashed dependencies
+    are installed first, followed by editable projects without dependency resolution.
+    Dependency compatibility, source locations and normal checks must still pass.
+
+    These installations are separate from ordinary locked installations. Their
+    resolution records mark the source as mutable and record Git revision and dirty
+    status where available; the records do not freeze later checkout changes.
+    Replacing an existing registered definition requires ``--replace``.
+
+    Selected provisioning records are copied into each submission's environments,
+    accessible via ``environment.provisioning``. Its ``submission`` section captures
+    fresh Git revision and dirty status for each editable source. This does not
+    archive source files or prevent changes after submission.

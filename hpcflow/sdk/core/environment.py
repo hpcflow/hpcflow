@@ -228,6 +228,7 @@ class Environment(JSONLike):
         setup_label: str | None = None,
         secrets: Sequence[str] | None = None,
         _hash_value: str | None = None,
+        provisioning: Mapping[str, Any] | None = None,
     ):
         #: The name of the environment.
         self.name = name
@@ -243,6 +244,10 @@ class Environment(JSONLike):
             else self._app.ExecutablesList(executables or ())
         )
         self._hash_value = _hash_value
+        #: Provisioning recipe and installation provenance, copied into submissions.
+        self.provisioning = (
+            copy.deepcopy(dict(provisioning)) if provisioning is not None else None
+        )
         #: Commands to run to enter the environment.
         self.setup: tuple[str, ...] | None
         if not setup:
@@ -317,6 +322,8 @@ class Environment(JSONLike):
     def _postprocess_to_dict(self, d: dict[str, Any]) -> dict[str, Any]:
         out = super()._postprocess_to_dict(d)
         del out["_source_file"]
+        if out.get("provisioning") is None:
+            out.pop("provisioning", None)
         return out
 
     def copy(

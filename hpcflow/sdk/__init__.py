@@ -113,6 +113,8 @@ sdk_classes: Final[Mapping[str, str]] = {
 #: Functions exported by the application.
 #: :meta hide-value:
 sdk_funcs: Final[tuple[str, ...]] = (
+    "setup_site",
+    "provision_environments",
     "make_workflow",
     "make_demo_workflow",
     "make_and_submit_workflow",

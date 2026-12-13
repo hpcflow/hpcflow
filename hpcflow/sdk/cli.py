@@ -7,6 +7,7 @@ import contextlib
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -92,7 +93,6 @@ from hpcflow.sdk.submission.submission import Submission
 from hpcflow.sdk.submission.schedulers.sge import SGEPosix
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from typing import Literal
     from .app import BaseApp
 
@@ -2285,6 +2285,93 @@ def __parse_multi_int_arg(lst: str) -> int | list[int]:
         return [int(item) for item in lst.split(",")]
 
 
+def _editable_options(function):
+    return click.option(
+        "--editable",
+        multiple=True,
+        type=click.Path(exists=True, file_okay=False, path_type=Path),
+        help="Install a local Python project editable in UV environments; repeat for multiple projects (mutable development mode).",
+    )(function)
+
+
+def _make_site_setup_CLI(app: BaseApp):
+    @click.command("setup")
+    @_editable_options
+    @click.argument("site")
+    @click.option(
+        "--profile",
+        type=str,
+        help="Explicit local or remote site profile; defaults to SITE.yaml in the app's remote import directory.",
+    )
+    @click.option("--var", "variables", nargs=2, multiple=True)
+    @click.option(
+        "--dry-run",
+        is_flag=True,
+        help="Resolve the plan without changing configuration or installing environments.",
+    )
+    @click.option(
+        "--uv-executable",
+        type=str,
+        help="Use this UV executable instead of the pinned vendored default.",
+    )
+    @click.option(
+        "--root",
+        type=click.Path(path_type=Path),
+        help="Persistent directory for provisioned environments, tools and caches.",
+    )
+    @click.option(
+        "--replace",
+        is_flag=True,
+        help="Replace conflicting saved environment definitions after verification.",
+    )
+    def setup(
+        site,
+        profile,
+        variables,
+        dry_run,
+        uv_executable,
+        root,
+        replace,
+        editable,
+    ):
+        """Configure a site and provision its selected execution environments."""
+        from hpcflow.sdk.env_impl import ProvisioningError
+
+        try:
+            result = app.setup_site(
+                site,
+                editable=editable,
+                profile=profile,
+                variables=dict(variables),
+                dry_run=dry_run,
+                uv_executable=uv_executable,
+                root=root,
+                replace=replace,
+            )
+        except (
+            ProvisioningError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            raise click.ClickException(str(exc)) from exc
+        summary = {
+            **result,
+            "environments": [
+                {key: value for key, value in item.items() if key != "resolution"}
+                for item in result["environments"]
+            ],
+        }
+        click.echo(json.dumps(summary, indent=2))
+        if result["configuration_only"]:
+            click.echo(
+                "This site profile has no provisioning plan; only configuration is covered."
+            )
+
+    return setup
+
+
 def _make_env_CLI(app: BaseApp):
     """Generate the CLI for managing app environments."""
 
@@ -2292,6 +2379,82 @@ def _make_env_CLI(app: BaseApp):
     def env():
         """Configure execution environments."""
         pass
+
+    @env.command("provision")
+    @_editable_options
+    @click.argument("source", default="builtin://env_impl.yaml")
+    @click.option(
+        "--remote",
+        is_flag=True,
+        help="Resolve the manifest in the app's remote import directory.",
+    )
+    @click.option(
+        "-n",
+        "--name",
+        "names",
+        multiple=True,
+        help="Provision only these named environments.",
+    )
+    @click.option(
+        "--specifier",
+        "specifiers",
+        nargs=2,
+        multiple=True,
+        help="Select a version/specifier; requires exactly one --name.",
+    )
+    @click.option("--method", type=click.Choice(["uv", "docker", "import"]))
+    @click.option("--var", "variables", nargs=2, multiple=True)
+    @click.option("--dry-run", is_flag=True)
+    @click.option("--uv-executable", type=str)
+    @click.option("--root", type=click.Path(path_type=Path))
+    @click.option("--replace", is_flag=True)
+    def provision(
+        source,
+        remote,
+        names,
+        specifiers,
+        method,
+        variables,
+        dry_run,
+        uv_executable,
+        root,
+        replace,
+        editable,
+    ):
+        """Provision and verify environments selected from an implementation manifest."""
+        from hpcflow.sdk.env_impl import ProvisioningError
+
+        if specifiers and len(names) != 1:
+            raise click.BadParameter("--specifier requires exactly one --name.")
+        if len(dict(specifiers)) != len(specifiers):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        try:
+            result = app.provision_environments(
+                source,
+                editable=editable,
+                remote=remote,
+                names=names,
+                requirements={names[0]: dict(specifiers)} if specifiers else None,
+                method=method,
+                variables=dict(variables),
+                dry_run=dry_run,
+                uv_executable=uv_executable,
+                root=root,
+                replace=replace,
+            )
+        except (
+            ProvisioningError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            raise click.ClickException(str(exc)) from exc
+        summary = [
+            {key: value for key, value in item.items() if key != "resolution"}
+            for item in result
+        ]
+        click.echo(json.dumps(summary, indent=2))
 
     @env.command("list")
     def list_envs():
@@ -2687,6 +2850,7 @@ def make_cli(app: BaseApp):
 
     env_CLI, setup_env_CLI = _make_env_CLI(app)
     new_CLI.add_command(env_CLI)
+    new_CLI.add_command(_make_site_setup_CLI(app))
     new_CLI.add_command(get_config_CLI(app))
     new_CLI.add_command(get_demo_software_CLI(app))
     new_CLI.add_command(get_demo_workflow_CLI(app))
