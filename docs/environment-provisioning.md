@@ -124,7 +124,8 @@ metadata. `--root PATH` selects a persistent installation directory accessible t
 nodes. Registered executable paths are absolute, so choose this location before setup.
 
 **MatFlow now has a development catalogue with UV locks and pinned DAMASK Docker
-images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.12.12.
+images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.12/3.13;
+managed installations use CPython 3.13.18 (3.12.12 for the legacy DAMASK parsers).
 Site setup metadata and full workflow validation still need completing. Profiles
 without a provisioning section import configuration only and report that explicitly.
 Supported methods are UV, Docker, Apptainer, Singularity and recipe import;

@@ -91,8 +91,11 @@ environment lacks psutil stubs; GitHub CI has not yet run.
 MatFlow's uv project now has `requires-python = ">=3.12,<3.14"`. All exports keep
 identical 3.12 pins; 3.13 forks NumPy 2.5.5/numcodecs 0.13.1 (and pandas 2.3.3 for
 DefDAP/legacy parsers). DAMASK 3.0.0a7/a3 parser installations are 3.12-only
-(they need NumPy < 2). Managed environments still use CPython 3.12.12; a
-`--python` choice for managed 3.13 installations is not implemented.
+(they need NumPy < 2). Managed installations now default to CPython 3.13.18 (the
+catalogue `python` field), with 3.12.12 only for the a7/a3 parsers; all 3.13 pins
+have Windows x64 and Linux glibc 2.28 wheels. Managed `--all-python` therefore
+creates one shared 3.13 installation (verified by a real Windows install with
+editable checkouts). There is no per-command `--python` override.
 
 Validation: 86 SDK provisioning tests, SDK mypy 321 files, MatFlow provisioning
 and legacy tests, dry-runs on 3.12 (managed) and 3.13 (current), and a real
