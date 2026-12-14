@@ -1,5 +1,98 @@
 # Environment provisioning
 
+## Current CLI and catalogue selection
+
+Environment names are positional: `matflow env provision gmsh_env`, or several
+names. The source defaults to `builtin://catalogue.yaml`; custom file/URL/builtin
+manifests now use `--source`. Use `--all` explicitly for all selected entries,
+including `matflow env provision --source builtin://python-suite.yaml --all`.
+Bare invocation prints help; `--show` lists metadata choices without evaluating
+recipes, reading locks or probing tools. `--info` reports this root's UV/tool/cache,
+Python/SIF, registration and resolution paths without provisioning. Existing
+saved registrations can reference other roots. `--name` remains an alias.
+
+One variant per name may have `default: true`. Unqualified selection uses it;
+single variants need no tag. Explicit constraints remain authoritative and
+ambiguous partial constraints still fail. Multiple defaults/non-boolean tags
+are invalid. DAMASK and its parser explicitly default to 3.1.0. The resolver
+never infers the newest release, and the selection tag does not affect the
+fingerprint of an explicitly selected variant. `--all` preflights every selection
+before installing; required local paths/variables are not silently skipped.
+
+## Python role coverage
+
+The built-in catalogue now covers every former Python-all role. Use
+`matflow env provision --source builtin://python-suite.yaml --all --dry-run` to inspect seven
+explicit selections, then remove `--dry-run` to apply. Repeat `--name` for a subset.
+`python_env`/`sklearn_env` share the base installation (scikit-learn 1.10.0), while
+Gmsh 4.15.2 and MOOSE processing via PyVista 0.49.3 have dedicated UV exports.
+The latter uses `pyvista_version`, independently of the native solver version.
+The suite also selects DAMASK parser 3.1.0, Formable 0.1.22 and DefDAP 1.3.1.
+
+`env_configure_python_all` and `env setup python-all` now provide migration errors.
+Only the native MOOSE/Proteus configurator remains active. Eight dependency locks
+are maintained by the same export tool. New Windows provisioning/native checks
+and Linux x64/glibc 2.28 wheel-only resolution passed. Opt-in native tests live in
+MatFlow's pytest suite (`--integration --configure-python-env
+--provision-python-suite`); they verify repeat provisioning, real Gmsh meshing and
+synthetic Exodus parsing with the actual MatFlow script. Linux native execution
+and Proteus solver provisioning remain outstanding.
+
+## Current configurator retirement
+
+`env_configure_dream3d`, `env_configure_matlab` and `env_configure_damask` now
+retain only their signatures and raise `NotImplementedError` with migration
+instructions. Their CLI commands display the same guidance and do not save or
+launch anything. Use provisioning for these tools; use a pinned image or local
+artifact instead of a mutable image name. MOOSE and SDK active-Python
+registration remain available; Python-all is also retired as described above. Earlier adapter/deprecation descriptions below
+record the migration history and no longer describe the retired entry points.
+
+## Latest migration: local container sources and DAMASK
+
+Common Docker implementations now accept `archive: {source: PATH, image: TAG}`
+instead of registry `image`; `archive.image` is optional for single-image
+Docker-save archives. Planning hashes the file and derives the immutable image
+configuration ID from `manifest.json`. Provisioning loads only a missing image,
+checks its ID/platform/readiness, and jobs execute by ID. Mutable registry tags
+are still rejected in managed recipes. OCI-layout-only archives are not supported.
+
+Apptainer/Singularity implementations select exactly one of `image`,
+`sif: {source: PATH}`, or `archive: {source: PATH}`. Local SIFs are checksum-pinned
+and copied into managed storage. Single-image Docker-save archives are converted
+using `docker-archive:PATH`, with source checks before/after conversion. Both
+paths retain the managed SIF hash and declared runtime-readiness check. Original
+sources are not needed for submission checks; missing managed artifacts are
+never loaded, pulled or rebuilt during those checks. Planning still requires
+the supplied source. `engine` selects a custom runtime executable for commands
+and provisioning; `run_args` remains the runtime-option escape hatch.
+
+The legacy DAMASK helper now delegates launch/load/build command construction to
+the common classes. Its old archive arguments still explicitly execute load/build,
+and mutable image names still use Docker's missing-image pull behaviour; the helper
+does not claim managed provisioning records/checks. This preserves its historical
+use while giving new setups one catalogue-driven path. MOOSE remains to migrate.
+Generic Docker, Apptainer/Singularity and MatFlow DAMASK Docker policy identities
+were bumped to version 2; reprovision and create fresh submissions for old records.
+Real Linux conversion/execution remains unvalidated. See the next-docs local
+container section and dated handoffs for examples and test results.
+
+## Latest migration: existing MATLAB/MTEX
+
+MatFlow now registers `MatlabProvisioner` (`type: matlab-existing`, method
+`existing`) and provides built-in `matlab_env`. Use
+`matflow env provision matlab_env --var matlab_path PATH --var mtex_path PATH`,
+or supply only `--var matlab_runtime_path PATH` for precompiled tools. This connects
+existing licensed software; it does not download or launch MATLAB. Filesystem
+checks and compiler availability are recorded, but the result is explicitly
+`verified: false` and submission checks report it unchecked. Native runtime,
+licensing and MTEX compatibility require separate execution validation.
+
+The retained `env_configure_matlab` delegates to the same command builder and
+warns towards provisioning. It still constructs only a definition. MOOSE and
+Python-all migration remain outstanding; older audit notes below predate this
+MATLAB consolidation. See the dated handoffs for current validation/state.
+
 The `feat/environment-provisioning` branch adds a shared HPCFlow SDK foundation for
 explicit environment setup. MatFlow receives the commands through its existing SDK
 integration. Template loading, workflow creation and diagram rendering do not install
@@ -10,11 +103,11 @@ software.
 ```console
 matflow setup cambridge-CSD3 --dry-run
 matflow setup cambridge-CSD3 --var account PROJECT --var sif_path /shared/damask.sif
-matflow env provision provisioning/site.yaml --remote --dry-run
-matflow env provision --name damask_parse_env --specifier version 3.0.0a7 --dry-run
+matflow env provision --source provisioning/site.yaml --all --remote --dry-run
+matflow env provision damask_parse_env --specifier version 3.0.0a7 --dry-run
 ```
 
-With no source argument, `env provision` uses `builtin://env_impl.yaml` from the
+With no source argument, `env provision` uses `builtin://catalogue.yaml` from the
 application package. Use `--specifier KEY VALUE` with exactly one `--name` to select
 a version. The Python API also accepts several environment requirements at once.
 Ambiguous versions fail; selection never guesses the newest scientific software.
@@ -29,26 +122,27 @@ nodes. Registered executable paths are absolute, so choose this location before 
 images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.12.12.
 Site setup metadata and full workflow validation still need completing. Profiles
 without a provisioning section import configuration only and report that explicitly.
-Supported methods are UV, Docker and recipe import; Conda remains future work.
+Supported methods are UV, Docker, Apptainer, Singularity and recipe import;
+Conda remains future work.
 
 ## Application-owned catalogues
 
 By default an application ships these resources:
 
 ```text
-matflow/data/env_impl/
-  env_impl.yaml
+matflow/data/environments/
+  catalogue.yaml
   locks/damask-python-a7.txt
   locks/damask-python-a3.txt
   recipes/damask.yaml
 ```
 
-`BaseApp(env_implementations_dir="data.env_impl")` configures the package-relative
+`BaseApp(env_implementations_dir="data.environments")` configures the package-relative
 directory. Assets are read with `importlib.resources`; no paths into temporary package
 extraction directories are retained. Resource reads and provisioning from ZIP packages
 are covered by tests. Applications building frozen executables must include this data
 in their own PyInstaller hook (for example using
-`collect_data_files("matflow.data.env_impl")`) and test the resulting executable.
+`collect_data_files("matflow.data.environments")`) and test the resulting executable.
 
 Example catalogue structure; lock files require separate curation:
 
@@ -101,7 +195,7 @@ the application's dependencies. For example, ship this in `matflow-configs`:
 ```yaml
 # provisioning/cambridge-CSD3.yaml
 schema_version: 1
-catalogue: builtin://env_impl.yaml
+catalogue: builtin://catalogue.yaml
 environments:
   damask_parse_env:
     specifiers: {version: 3.0.0a7}
@@ -118,7 +212,7 @@ provisioning:
   prefer: [uv, import]
 ```
 
-Alternatively `provisioning.source` can directly reference `builtin://env_impl.yaml`,
+Alternatively `provisioning.source` can directly reference `builtin://catalogue.yaml`,
 with `provisioning.requirements` mapping environment names to required specifiers.
 A selection manifest can reference a relative local/remote catalogue instead of a
 built-in one. Catalogue chaining is deliberately unsupported. Site setup preserves
@@ -139,7 +233,7 @@ unselected environment variants and imported recipes do not require their variab
 The default UV binary is pinned under `ROOT/tools/uv/VERSION/PLATFORM`. Its official
 release archive is SHA-256 checked before extracting only the executable. No shell
 profile or PATH changes are made. `--uv-executable PATH` selects an existing matching
-version instead. The version and checksums live in `sdk/env_impl/uv.py` and
+version instead. The version and checksums live in `sdk/environments/provisioners/uv.py` and
 `sdk/data/uv_releases.json`.
 
 UV creates a virtual environment and synchronises a self-contained hashed requirements
@@ -179,13 +273,81 @@ an installed client and running daemon; it does not install Docker. It reuses an
 existing image or pulls the pinned digest, verifies its platform/digest and runs
 the declared readiness check before registering the executable.
 
-MatFlow's two legacy solver images use `DAMASK_grid` as their entrypoint and
-`--help` as the readiness check. The default executable is serial/single-core,
+MatFlow's DAMASK solver images use `DAMASK_grid` as their entrypoint and
+`--help` as the readiness check. MatFlow's `DamaskDockerProvisioner` is serial/single-core,
 mounts the action's working directory at `/work`, disables networking and sets
 `OMP_NUM_THREADS=1`. POSIX execution maps the host UID/GID to preserve output-file
 ownership. Readiness does not prove a complete simulation or availability on
 compute nodes. Docker must already be available in the invoking terminal; site
 setup may need a different implementation on clusters that do not support Docker.
+
+## Apptainer and Singularity on HPC
+
+`ApptainerProvisioner` and `SingularityProvisioner` implement the `apptainer` and
+`singularity` methods. Both require Linux, Bash, an installed engine supporting
+`--no-eval`, and a host architecture matching the requested platform. The engine
+is supplied by the site, often through an environment module; it is not vendored.
+
+Provisioning pulls a digest-pinned OCI source into a managed SIF, runs its readiness
+command and records the SIF SHA-256. Pulling from the same OCI source can produce
+different SIF bytes on different installations; the OCI digest identifies the
+source, while the recorded SIF checksum identifies this installation's artifact.
+A repeated provision reuses the SIF after verifying its checksum. Missing,
+modified or incomplete installations fail without silently replacing them.
+
+```yaml
+schema_version: 1
+environments:
+  solver_env:
+    prefer: [apptainer]
+    setup: ["module load apptainer"]
+    implementations:
+      apptainer:
+        platforms: [linux]
+        image: docker://example/solver@sha256:REPLACE_WITH_64_HEX_DIGEST
+        platform: linux/amd64
+        executable: solver
+        command: ["/opt/solver"]
+        verify_args: ["--help"]
+        environment:
+          OMP_NUM_THREADS: "1"
+        binds: ["/shared/data:/data:ro"]
+```
+
+The illustrative digest above must be replaced with a real source digest. Omit
+`command` to use the image runscript (`run`); supply a list to execute an explicit
+program (`exec`). `args` are application arguments, while `run_args` are engine
+options such as `--nv`. The defaults use `--cleanenv` and `--no-eval`, bind the
+action's current directory to `/work`, and set that as the container working
+directory. `cleanenv`, `mount_workdir`, and `workdir` are configurable. Other
+site-default bind mounts still apply; this is not full filesystem isolation.
+Application subclasses can override the runtime argument and environment hooks.
+
+MatFlow's DAMASK catalogue offers both engines for all three solver versions:
+
+```console
+matflow env provision damask_env --specifier version 3.1.0 --method apptainer --root /shared/project/matflow-environments
+```
+
+Choose `--method singularity` when that is the command supplied by the site.
+Docker remains MatFlow's default. A site selection manifest can set
+`prefer: [apptainer]` and `setup: ["module load apptainer"]` on `damask_env`,
+selecting the built-in recipe without copying image definitions. Setup commands
+run during provisioning, readiness checks and workflow execution. Use the site's
+actual module name; a complete CSD3 provisioning profile still needs validation.
+Configure engine caches and temporary build space through site setup as needed.
+
+Jobs execute only the local SIF. Its installation path must be accessible under
+the same absolute path on every execution node; provisioning on a laptop and
+copying a workflow is insufficient. `--check-envs` verifies the installed SIF
+checksum and runs readiness locally, without pulling or repairing images.
+Checks do not establish compute-node availability. The shipped DAMASK choices
+are serial, single-threaded; MPI/multi-node launch policy requires further work.
+
+Command semantics follow the [Apptainer OCI guide](https://apptainer.org/docs/user/latest/docker_and_oci.html)
+and [SingularityCE exec documentation](https://docs.sylabs.io/guides/latest/user-guide/cli/singularity_exec.html).
+Native execution has not yet been validated on a cluster; unit tests simulate
+engine calls, including conversion failure, reuse and submission verification.
 
 ## Reuse, records and failures
 
@@ -225,7 +387,7 @@ Use an explicit editable override to test a working checkout while keeping the
 locked third-party dependencies:
 
 ```console
-matflow env provision --name damask_parse_env --specifier version 3.1.0 --editable . --editable ../hpcflow
+matflow env provision damask_parse_env --specifier version 3.1.0 --editable . --editable ../hpcflow
 ```
 
 Repeat `--editable PATH` for each local project, including dependencies such as
@@ -297,3 +459,263 @@ The fixture provisions Docker DAMASK 3.1.0 and the matching parser, checks reuse
 and runs the existing scientific regression without duplicating its assertions.
 The existing demo workflow offers an optional SDK ref for manual dispatch until
 this SDK is available on the default dependency. Keep the separate MTEX setup.
+
+## Application versions and release candidates
+
+Application-aware UV environments use dependency-only locks. They must not contain
+MatFlow or HPCFlow requirements. Provisioning binds the exact submitting application
+and SDK versions, downloads their published universal wheels from PyPI, verifies
+published SHA-256 hashes and wheel metadata, and installs them with `--no-deps`.
+Both versions participate in installation identity. Wheel names, versions, sources
+and actual checksums are retained in resolution records and submission snapshots.
+Repeat provisioning reuses those recorded packages rather than selecting a new build.
+
+Before a release is published, pass repeatable `--wheel PATH` options (Python API:
+`wheels=[PATH, ...]`) to supply the matching application/SDK candidate wheels.
+Planning reads wheel metadata and hashes without building or installing anything;
+application versions must match the submitting runner. Wheel content hashes also
+participate in installation identity and are checked again before installation.
+A package cannot have both a wheel and editable override. Other packages still use
+the exact published version of the runner. `uv pip check` always runs after installing
+the scientific stack, application wheels and any editable sources.
+
+MatFlow's normal release caller uses an optional shared release workflow hook to
+run `test_damask_input_files` against the built candidate wheel before either GitHub
+or PyPI publication. The runner installs the candidate first; the same wheel is
+supplied to provisioning. SDK releases must be published before MatFlow updates its
+SDK dependency. The downstream bump workflow refreshes the reviewed third-party
+locks, and MatFlow's bump-PR CI provisions from candidate wheels. The shared hook
+must land in github-support before its callers are merged. Recovery also validates tags containing a catalogue; historical tags without
+provisioning skip that check. Existing recovery confirmation checks still apply.
+
+## Application-owned implementation classes
+
+Provisioning is coordinated through `EnvironmentProvisioner` objects. The SDK registers
+`UVProvisioner`, `DockerProvisioner`, `ApptainerProvisioner`,
+`SingularityProvisioner` and `ImportProvisioner` by default. Each selected object
+owns validation/resource preparation, executable definitions, installation/reuse,
+and verification. The common coordinator handles binding conflicts, locking,
+registration and persisted provenance; it does not switch on backend names.
+
+Applications register additional or replacement classes using
+`BaseApp(env_implementation_classes={"solver-docker": SolverDocker})`. Registrations
+are scoped to that application. For example:
+
+```python
+from hpcflow.sdk.environments.provisioners import DockerProvisioner
+
+class SolverDocker(DockerProvisioner):
+    implementation_version = "1"
+
+    def get_run_arguments(self):
+        return [*super().get_run_arguments(), "--ipc", "host"]
+```
+
+The catalogue selects it with `type: solver-docker` inside the existing `docker`
+implementation settings. The outer key remains `docker`, so site preferences such
+as `prefer: [docker]` continue selecting the method independently of app policy.
+The `type` value is an explicit registration name, never an arbitrary Python import.
+A registry entry named `docker` can instead replace that application's default.
+
+Generic Docker supports an image entrypoint, arguments, runtime arguments,
+environment variables, network, workdir/mount policy and executable core counts.
+Applications can override `get_run_arguments`, `get_environment_variables`,
+`get_network`, `get_command`, or `get_environment` for more specific interfaces.
+MatFlow registers `DamaskDockerProvisioner` in `matflow/environments/provisioners.py`;
+it supplies the DAMASK OpenMP/network defaults. The generic SDK class does not
+impose those defaults on unrelated images. The same effective runtime arguments
+are used for readiness checks, with execution adding the work-directory mount and
+host UID/GID mapping where enabled.
+
+For an entirely new method, subclass `EnvironmentProvisioner` and implement:
+
+- `prepare(source, variables)`: validate/normalise configuration and optionally
+  return dependency-lock bytes, without installing anything.
+- `get_environment(prefix=None)`: describe executable labels/commands and setup.
+- `install(plan, environment, *, reuse_definition, uv_executable=None)`: return an
+  `InstallResult` containing status, verification and any application wheel records.
+
+Override `installation_prefix` and `identity_definition` when needed for managed
+installations or additional resource hashes. UV subclasses can specialise `get_uv`
+and the environment factory while reusing locked-stack and candidate-wheel handling.
+Custom method names must be included in the caller/site's preferences.
+
+Class identity and `implementation_version` participate in installation fingerprints
+and are saved in resolution records. Bump the class version when changing installation
+or runtime policy. Ship implementation code with the application, including it in
+frozen builds; catalogue files contain configuration, not executable Python paths.
+
+## SDK package layout
+
+The high-level planning/provisioning APIs live in `hpcflow.sdk.environments`.
+Implementation classes and their registry live in its `provisioners` subpackage:
+
+```text
+hpcflow/sdk/environments/
+  __init__.py
+  catalogue.py
+  applications.py
+  editable.py
+  checks.py
+  provisioners/
+    __init__.py
+    base.py
+    uv.py
+    docker.py
+    apptainer.py
+    imported.py
+    registry.py
+```
+
+Import `EnvironmentProvisioner`, `UVProvisioner`, `DockerProvisioner`,
+`ApptainerProvisioner`, `SingularityProvisioner` and `ImportProvisioner` from `hpcflow.sdk.environments.provisioners`. Application code
+continues to use the existing `app.provision_environments` and `app.setup_site`
+entry points.
+
+## Checks before submission
+
+Use `matflow go workflow.yaml --check-envs`, or
+`matflow workflow PATH submit --check-envs` for an existing workflow. HPCFlow uses
+the same flag. The Python equivalent is `workflow.submit(check_envs=True)`; the
+make-and-submit APIs and `demo-workflow go` also accept it.
+
+Checks use the saved environment definitions for outstanding jobs, rather than
+selecting definitions from the catalogue again. All pending submissions are
+checked before any jobs launch. A failed check stops submission, including when
+`ignore_errors=True`. Submission without the flag keeps its existing behaviour.
+
+UV checks exercise the saved Python executable and setup, declared imports,
+application/SDK versions when required, and editable source locations. Docker
+checks contact the daemon, inspect the pinned image's digest/platform and run its
+declared readiness command. They never install packages or pull missing images.
+An application-specific provisioner can override `check(environment)` to return
+a verification dictionary, or `None` when it has no check. Ordinary configured
+environments with a `python_script` executable use the Python check too.
+
+Environments with no supported check produce an explicit warning and `unchecked`
+result; an empty environment needs no check. These checks run on the submission
+host using the configured default shell. They do not verify batch-node access,
+all resource-specific executable variants, or successful scientific execution.
+`submission.check_environments()` runs the same checks without submitting and
+returns the reports. Reports are returned/printed for this attempt; the stored
+provisioning verification remains the result captured during provisioning.
+
+Provisioner identities must match the current implementation. After changing
+provisioner classes during development, reprovision the affected environments
+and create a fresh workflow. Existing submissions retain their saved environment
+snapshots, so reprovisioning alone does not update them.
+
+## DREAM.3D legacy distributions
+
+MatFlow registers `Dream3DProvisioner` (catalogue type `dream3d`, based on UV).
+It combines a managed DREAM.3D distribution with the Python environment used by
+existing preprocessing and parsing actions. Both `dream_3D_runner` and
+`python_script` are registered in `dream_3D_env`.
+
+The final legacy version is **6.5.171**. Its official download is now
+[available on request](https://dream3d.bluequartz.net/Download/); the former
+public Linux binary URL returns 404. DREAM3D-NX is a separate successor and is
+not substituted for the legacy executable.
+
+Import an extracted Windows distribution:
+
+```powershell
+matflow env provision dream_3D_env --var dream3d_source 'C:\software\DREAM3D-6.5.171-Win64'
+```
+
+A local folder is hashed during planning and reused in place, preserving its
+existing setup. An archive is hashed and extracted into managed storage. Vendor HTTPS links require a supplied
+`dream3d_sha256`. Archives with a top-level directory need `dream3d_subdir`.
+ZIP and TAR are supported; TAR uses the standard-library data extraction filter.
+Native binaries retain their bundled libraries and plugins. The Python component
+currently reuses the locked DAMASK 3.1 scientific/parser dependencies.
+
+The SDK's `environments.binaries` helper streams and verifies downloads, extracts
+archives within staging directories and publishes a managed copy with a tree
+checksum. Existing installations are verified before reuse. Submission checks verify managed archive extractions without needing the source
+archive. Existing-directory checks verify that directory in place.
+Local-source planning still requires the original to construct a new pinned plan.
+
+Readiness uses an empty pipeline via `--pipeline`, not help/version flags:
+this Windows build presents help as a modal dialog when launched by PowerShell.
+Qt is configured for headless execution and the probe has a bounded timeout.
+An empty pipeline checks startup, not scientific accuracy. Windows x86-64 and
+Linux x86-64 are selected by the built-in definition; a Linux archive and system
+libraries still need validation. Use shared storage for cluster installations.
+
+The Windows definition records `windows_compatibility: WIN8RTM`, corresponding
+to Windows 8 compatibility. The supplied installation already had that setting
+in its per-executable Windows registry entry. Relocating it lost the setting and
+caused native heap-corruption exits during microstructure generation. The
+provisioned command now applies `__COMPAT_LAYER` only to the native child process,
+through the provisioned Python interpreter, without changing the registry or
+subsequent jobs. A custom catalogue can set the option to `null`. Linux ignores
+this Windows-only option.
+
+## Site modules with managed Python
+
+A UV implementation may extend an application's built-in Python installation and
+add site-native executable interfaces. The base stays in the application's
+catalogue, so a site need not duplicate Python versions or dependency locks:
+
+```yaml
+uv:
+  base_installation: damask-python-3.1.0
+  setup:
+    - module load /site/modules/dream3D/6.5.171
+  executables:
+    - label: dream_3D_runner
+      instances:
+        - command: PipelineRunner
+          num_cores: 1
+          parallel_mode: null
+```
+
+`base_installation` names a concrete UV installation in the application's
+`builtin://catalogue.yaml`. Its lock is read from the same packaged resources,
+then site settings are applied. Chained bases and another custom provisioner as
+a base are rejected. The normalized base, setup, native commands and lock hash
+participate in installation identity. Application/SDK version binding and editable
+source options work as for other UV environments.
+
+A managed `python_script` executable is always generated. Additional executable
+labels must be unique and cannot replace it. UV checks validate Python/imports
+through the selected setup; they do not independently verify additional solver
+or MPI commands. Existing native-only software can still use import recipes,
+without installing an unnecessary Python environment.
+
+The Manchester CSF3 site migration uses this for DREAM.3D and OpenFOAM, replacing
+the legacy `venv_path` activation. DAMASK, MATLAB/MTEX, VPSC and CIPHER keep their
+site-provided native-only import interfaces. Cluster execution remains to be
+validated against the actual module installations.
+
+
+## Setup entry points and migration policy
+
+Use `matflow setup SITE` for a site profile and `matflow env provision` for
+individual environments. Provisioning can create software or connect to an
+existing installation. A recipe import only registers executable definitions;
+it does not prove the solver, MPI launcher or existing SIF works.
+
+The new standalone `D:/projects/matflow-sites` repository owns draft CSD3/CSF3
+profiles. It has no remote yet. Export a profile with its `tools/export_profile.py`
+and pass the resulting YAML through `setup --profile PATH`; do not assume the
+existing `remote_import_dir` points at this repository. Keep `matflow-configs`
+available for older clients. Built-in locks and application policy remain in
+`matflow/data/environments/` and `matflow/environments/provisioners.py`.
+
+Legacy `env_configure_dream3d` and `env_configure_damask` now emit deprecation
+warnings, with CLI migration guidance. They remain callable: old arguments and
+return semantics must not silently change to performing managed installations.
+MATLAB/MTEX and MOOSE retain their helpers until equivalent recipes/classes exist.
+`env_configure_python_all` also remains pending a requirements/version audit;
+registering one interpreter under many names is not dependency verification.
+The SDK's `env setup python` remains an explicit way to register an active
+interpreter for the simple first-run demonstration.
+
+Canonical next-docs setup prose lives in the docs worktree at
+`docs-next/shared/setup/provisioning.rst.inc` and
+`docs-next/shared/setup/environment-terminology.rst.inc`; use the snapshot export
+script rather than editing MatFlow `_shared` copies. The MatFlow
+`install/environments.rst` page links to that decision path. The detailed current
+handoff is `docs/environment-provisioning-handoff-2026-12-14.md`.

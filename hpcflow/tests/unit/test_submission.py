@@ -545,7 +545,7 @@ def test_scheduler_config_defaults(modifiable_config, tmp_path) -> None:
 def test_submission_snapshots_provisioning_and_refreshes_git(
     tmp_path, reload_template_components, monkeypatch
 ) -> None:
-    from hpcflow.sdk.env_impl.editable import EditableSource
+    from hpcflow.sdk.environments.editable import EditableSource
 
     state = {"revision": "provisioned-revision", "dirty": False}
 

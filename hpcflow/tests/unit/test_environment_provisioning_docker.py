@@ -8,9 +8,9 @@ from unittest.mock import Mock
 import pytest
 
 from hpcflow.app import app as hf
-from hpcflow.sdk import env_impl
+from hpcflow.sdk import environments
 from hpcflow.sdk.core.utils import write_YAML_file
-from hpcflow.sdk.env_impl import docker
+from hpcflow.sdk.environments.provisioners import docker
 
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "example/solver@" + DIGEST
@@ -85,7 +85,9 @@ def test_docker_dry_run_does_not_contact_runtime(catalogue, monkeypatch):
 
 
 def test_existing_image_reused_and_entrypoint_checked(definition, image_calls):
-    status, report = docker.provision(definition)
+    status, report = docker.DockerProvisioner(
+        hf, "solver", {}, definition
+    ).provision_image()
     assert status == "reused"
     assert not any("pull" in call for call in image_calls)
     assert image_calls[-1][-2:] == [IMAGE, "--help"]
@@ -105,7 +107,7 @@ def test_missing_image_is_pulled_by_digest(definition, image_calls, monkeypatch)
         return original(command, check=check)
 
     monkeypatch.setattr(docker, "_call", call)
-    status, _ = docker.provision(definition)
+    status, _ = docker.DockerProvisioner(hf, "solver", {}, definition).provision_image()
     assert status == "created"
     assert ["docker", "image", "pull", "--platform", "linux/amd64", IMAGE] in image_calls
 
@@ -132,13 +134,15 @@ def test_wrong_platform_or_digest_is_rejected(
 
     monkeypatch.setattr(docker, "_call", call)
     with pytest.raises(RuntimeError, match=error):
-        docker.provision(definition)
+        docker.DockerProvisioner(hf, "solver", {}, definition).provision_image()
     assert not any("run" in call for call in image_calls)
 
 
 def test_runtime_failure_does_not_register_environment(catalogue, monkeypatch):
     monkeypatch.setattr(
-        docker, "provision", Mock(side_effect=RuntimeError("daemon unavailable"))
+        docker.DockerProvisioner,
+        "provision_image",
+        Mock(side_effect=RuntimeError("daemon unavailable")),
     )
     before = hf.config.config_file_contents
     with pytest.raises(RuntimeError, match="daemon unavailable"):
@@ -178,14 +182,14 @@ def test_mutable_image_tag_rejected(catalogue):
         },
     }
     write_YAML_file(data, catalogue)
-    with pytest.raises(env_impl.ProvisioningError, match="immutable"):
+    with pytest.raises(environments.ProvisioningError, match="immutable"):
         hf.provision_environments(catalogue, dry_run=True)
 
 
 def test_missing_docker_has_actionable_error(definition, monkeypatch):
     monkeypatch.setattr(docker.shutil, "which", lambda name: None)
     with pytest.raises(RuntimeError, match="Docker was not found"):
-        docker.provision(definition)
+        docker.DockerProvisioner(hf, "solver", {}, definition).provision_image()
 
 
 @pytest.mark.skipif(
@@ -200,7 +204,7 @@ def test_generated_command_preserves_workdir_and_arguments(
     directory = tmp_path / "working directory with spaces"
     directory.mkdir()
     report = directory / "arguments.json"
-    candidate = docker.environment(hf, "solver", {}, definition)
+    candidate = docker.DockerProvisioner(hf, "solver", {}, definition).get_environment()
     command = candidate.executables[0].instances[0].command
     script = directory / "check.ps1"
     script.write_text(
@@ -219,3 +223,188 @@ def test_generated_command_preserves_workdir_and_arguments(
     assert str(directory) + ":/work" in arguments
     assert arguments[-2:] == ["--geom", "geom file.vti"]
     assert IMAGE in arguments
+
+
+def test_generic_docker_has_no_solver_specific_runtime_policy(definition):
+    provider = docker.DockerProvisioner(hf, "solver", {}, definition)
+    arguments = provider.get_run_arguments()
+    assert not any("OMP_NUM_THREADS" in item for item in arguments)
+    assert "--network" not in arguments
+    definition.update(
+        entrypoint="another_solver",
+        environment={"SOLVER_MODE": "a b"},
+        run_args=["--ipc", "host"],
+    )
+    custom = docker.DockerProvisioner(hf, "solver", {}, definition)
+    custom.prepare("unused", {})
+    assert "another_solver" in custom.get_run_arguments()
+    assert "SOLVER_MODE=a b" in custom.get_run_arguments()
+    assert "--ipc" in custom.get_command()
+
+
+def test_app_docker_subclass_is_selected_recorded_and_scoped(
+    catalogue, definition, image_calls, monkeypatch
+):
+    from types import SimpleNamespace
+    from hpcflow.sdk.core.utils import read_YAML_file
+    from hpcflow.sdk.environments.provisioners.registry import create_implementation
+
+    class SolverDocker(docker.DockerProvisioner):
+        implementation_version = "2"
+
+        def get_run_arguments(self):
+            return [*super().get_run_arguments(), "--ipc", "host"]
+
+    monkeypatch.setattr(hf, "env_implementation_classes", {"solver-docker": SolverDocker})
+    data = read_YAML_file(catalogue)
+    data["environments"]["docker_solver_env"]["implementations"]["docker"][
+        "type"
+    ] = "solver-docker"
+    write_YAML_file(data, catalogue)
+    planned = environments.plan_environments(hf, catalogue)[0]
+    result = hf.provision_environments(catalogue)[0]
+    assert (
+        "--ipc"
+        in hf.envs.get(name="docker_solver_env").executables[0].instances[0].command
+    )
+    identity = result["resolution"]["installation"]["implementation"]
+    assert identity["class"].endswith("SolverDocker") and identity["version"] == "2"
+    monkeypatch.setattr(SolverDocker, "implementation_version", "3")
+    assert (
+        environments.plan_environments(hf, catalogue)[0].fingerprint
+        != planned.fingerprint
+    )
+    other = SimpleNamespace(env_implementation_classes={})
+    default = create_implementation(other, "docker", "other", {}, definition)
+    assert type(default) is docker.DockerProvisioner
+    assert "--ipc" not in default.get_run_arguments()
+
+
+def test_unknown_class_selector_does_not_import_python(catalogue, monkeypatch):
+    from hpcflow.sdk.core.utils import read_YAML_file
+
+    data = read_YAML_file(catalogue)
+    data["environments"]["docker_solver_env"]["implementations"]["docker"][
+        "type"
+    ] = "unregistered.python:Class"
+    write_YAML_file(data, catalogue)
+    call = Mock(side_effect=AssertionError("must not contact Docker"))
+    monkeypatch.setattr(docker, "_call", call)
+    with pytest.raises(
+        environments.ProvisioningError, match="register it on the application"
+    ):
+        hf.provision_environments(catalogue, dry_run=True)
+    call.assert_not_called()
+
+
+def test_app_can_supply_an_entirely_new_implementation_method(catalogue, monkeypatch):
+    from hpcflow.sdk.environments.provisioners import (
+        EnvironmentProvisioner,
+        InstallResult,
+    )
+
+    class LocalImplementation(EnvironmentProvisioner):
+        method = "local"
+
+        def get_environment(self, prefix=None):
+            return self.app.Environment(
+                name=self.name,
+                specifiers=self.specifiers,
+                executables=[
+                    self.app.Executable(
+                        label="local",
+                        instances=[
+                            self.app.ExecutableInstance(
+                                command="echo local", num_cores=1, parallel_mode=None
+                            )
+                        ],
+                    )
+                ],
+            )
+
+        def install(self, plan, environment, *, reuse_definition, uv_executable=None):
+            return InstallResult(
+                "reused" if reuse_definition else "created", True, {"tool": "local"}
+            )
+
+    monkeypatch.setattr(hf, "env_implementation_classes", {"local": LocalImplementation})
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "environments": {
+                "custom_env": {"prefer": ["local"], "implementations": {"local": {}}}
+            },
+        },
+        catalogue,
+    )
+    first = hf.provision_environments(catalogue)[0]
+    assert first["verified"] is True and first["method"] == "local"
+    assert (
+        hf.envs.get(name="custom_env").executables[0].instances[0].command == "echo local"
+    )
+    assert hf.provision_environments(catalogue)[0]["status"] == "reused"
+    from click.testing import CliRunner
+    from hpcflow.sdk.cli import _make_env_CLI
+
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "provision",
+            "--source",
+            str(catalogue),
+            "--all",
+            "--method",
+            "local",
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)[0]["method"] == "local"
+
+
+def test_application_can_override_the_default_class(catalogue, monkeypatch):
+    class SiteDocker(docker.DockerProvisioner):
+        pass
+
+    monkeypatch.setattr(hf, "env_implementation_classes", {"docker": SiteDocker})
+    assert isinstance(
+        environments.plan_environments(hf, catalogue)[0].provider, SiteDocker
+    )
+
+
+def test_type_selector_must_match_the_method_family(catalogue, monkeypatch):
+    from hpcflow.sdk.core.utils import read_YAML_file
+    from hpcflow.sdk.environments.provisioners import UVProvisioner
+
+    monkeypatch.setattr(hf, "env_implementation_classes", {"wrong-family": UVProvisioner})
+    data = read_YAML_file(catalogue)
+    data["environments"]["docker_solver_env"]["implementations"]["docker"][
+        "type"
+    ] = "wrong-family"
+    write_YAML_file(data, catalogue)
+    with pytest.raises(environments.ProvisioningError, match="does not implement method"):
+        hf.provision_environments(catalogue, dry_run=True)
+
+
+def test_submission_check_never_pulls_missing_image(definition, image_calls, monkeypatch):
+    original = docker._call
+
+    def call(command, *, check=True):
+        if "inspect" in command:
+            return CompletedProcess(command, 1, "", "No such image")
+        return original(command, check=check)
+
+    monkeypatch.setattr(docker, "_call", call)
+    provider = docker.DockerProvisioner(hf, "solver", {}, definition)
+    with pytest.raises(RuntimeError, match="Provision the environment before submitting"):
+        provider.check(provider.get_environment())
+    assert not any("pull" in command for command in image_calls)
+
+
+def test_submission_check_runs_readiness_for_existing_image(definition, image_calls):
+    provider = docker.DockerProvisioner(hf, "solver", {}, definition)
+    report = provider.check(provider.get_environment())
+    assert report["returncode"] == 0
+    assert image_calls[-1][-2:] == [IMAGE, "--help"]
+    assert not any("pull" in command for command in image_calls)

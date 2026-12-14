@@ -39,6 +39,7 @@ from hpcflow.sdk.cli_common import (
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -282,6 +283,7 @@ def _make_API_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -321,6 +323,7 @@ def _make_API_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ):
         """Generate and submit a new {app_name} workflow.
 
@@ -353,6 +356,7 @@ def _make_API_CLI(app: BaseApp):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,
@@ -615,6 +619,7 @@ def _make_workflow_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -640,6 +645,7 @@ def _make_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ):
         """Submit the workflow."""
         if ret_id and not add_to_known:
@@ -649,6 +655,7 @@ def _make_workflow_CLI(app: BaseApp):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
             add_to_known=add_to_known,
             modify_js=modify_js,
             return_idx=True,
@@ -2286,6 +2293,13 @@ def __parse_multi_int_arg(lst: str) -> int | list[int]:
 
 
 def _editable_options(function):
+    function = click.option(
+        "--wheel",
+        "wheels",
+        multiple=True,
+        type=click.Path(exists=True, dir_okay=False, path_type=Path),
+        help="Install a matching application/SDK candidate wheel; repeat for both packages.",
+    )(function)
     return click.option(
         "--editable",
         multiple=True,
@@ -2333,14 +2347,16 @@ def _make_site_setup_CLI(app: BaseApp):
         root,
         replace,
         editable,
+        wheels,
     ):
         """Configure a site and provision its selected execution environments."""
-        from hpcflow.sdk.env_impl import ProvisioningError
+        from hpcflow.sdk.environments import ProvisioningError
 
         try:
             result = app.setup_site(
                 site,
                 editable=editable,
+                wheels=wheels,
                 profile=profile,
                 variables=dict(variables),
                 dry_run=dry_run,
@@ -2382,7 +2398,31 @@ def _make_env_CLI(app: BaseApp):
 
     @env.command("provision")
     @_editable_options
-    @click.argument("source", default="builtin://env_impl.yaml")
+    @click.argument("environment_names", nargs=-1)
+    @click.option(
+        "--source",
+        default="builtin://catalogue.yaml",
+        show_default=True,
+        help="Catalogue or selection manifest (file, URL or builtin:// resource).",
+    )
+    @click.option(
+        "--all",
+        "all_envs",
+        is_flag=True,
+        help="Provision every environment selected by the source.",
+    )
+    @click.option(
+        "--show",
+        "show_choices",
+        is_flag=True,
+        help="List provisionable choices without installing or checking tools.",
+    )
+    @click.option(
+        "--info",
+        "show_info",
+        is_flag=True,
+        help="Show provisioning storage and UV locations without installing anything.",
+    )
     @click.option(
         "--remote",
         is_flag=True,
@@ -2400,15 +2440,23 @@ def _make_env_CLI(app: BaseApp):
         "specifiers",
         nargs=2,
         multiple=True,
-        help="Select a version/specifier; requires exactly one --name.",
+        help="Select a version/specifier; requires exactly one environment name.",
     )
-    @click.option("--method", type=click.Choice(["uv", "docker", "import"]))
+    @click.option(
+        "--method",
+        type=str,
+        help="Use this provisioning method, including application-registered methods.",
+    )
     @click.option("--var", "variables", nargs=2, multiple=True)
     @click.option("--dry-run", is_flag=True)
     @click.option("--uv-executable", type=str)
     @click.option("--root", type=click.Path(path_type=Path))
     @click.option("--replace", is_flag=True)
     def provision(
+        environment_names,
+        all_envs,
+        show_choices,
+        show_info,
         source,
         remote,
         names,
@@ -2420,18 +2468,89 @@ def _make_env_CLI(app: BaseApp):
         root,
         replace,
         editable,
+        wheels,
     ):
-        """Provision and verify environments selected from an implementation manifest."""
-        from hpcflow.sdk.env_impl import ProvisioningError
+        """Provision named environments using the built-in catalogue by default.
 
+        Use --source for custom catalogues/selection manifests. --all may require
+        site-specific variables; it never silently skips missing requirements.
+        """
+        from hpcflow.sdk.environments import ProvisioningError
+
+        names = tuple(dict.fromkeys((*environment_names, *names)))
+        if sum((all_envs, show_choices, show_info)) > 1:
+            raise click.UsageError("Choose only one of --all, --show or --info.")
+        if all_envs and names:
+            raise click.UsageError("Choose environment names or --all, not both.")
+        if show_info and (names or variables):
+            raise click.UsageError(
+                "--info describes storage; it does not select environments or variables."
+            )
+        if (show_choices or show_info) and (
+            specifiers
+            or method
+            or dry_run
+            or uv_executable
+            or replace
+            or editable
+            or wheels
+        ):
+            raise click.UsageError(
+                "--show and --info cannot be combined with provisioning options."
+            )
         if specifiers and len(names) != 1:
-            raise click.BadParameter("--specifier requires exactly one --name.")
+            raise click.BadParameter("--specifier requires exactly one environment name.")
         if len(dict(specifiers)) != len(specifiers):
             raise click.BadParameter("Each --specifier key may only be specified once.")
+        if not names and not (all_envs or show_choices or show_info):
+            if specifiers or dry_run or replace or editable or wheels or method:
+                raise click.UsageError(
+                    "Choose environment names or --all; use --show to list choices."
+                )
+            click.echo(click.get_current_context().get_help())
+            return
         try:
+            if show_info:
+                from hpcflow.sdk.environments.catalogue import provisioning_info
+
+                click.echo(json.dumps(provisioning_info(app, root), indent=2))
+                return
+            if show_choices:
+                from hpcflow.sdk.environments.catalogue import describe_catalogue
+                from rich.console import Console
+                from rich.table import Table
+
+                rows = describe_catalogue(
+                    app, source, names=names, variables=dict(variables), remote=remote
+                )
+                table = Table("Environment", "Specifiers", "Default", "Methods")
+                table.columns[0].no_wrap = True
+                table.columns[1].no_wrap = True
+                table.columns[1].overflow = "fold"
+                for row in rows:
+                    methods = ", ".join(
+                        method + ("*" if method not in row["supported_methods"] else "")
+                        for method in row["methods"]
+                    )
+                    table.add_row(
+                        row["name"],
+                        ", ".join(
+                            f"{key}={value}" for key, value in row["specifiers"].items()
+                        )
+                        or "-",
+                        "yes" if row["default"] else "",
+                        methods,
+                    )
+                Console().print(table)
+                if any(
+                    set(row["methods"]) - set(row["supported_methods"]) for row in rows
+                ):
+                    click.echo("* Method declared for another platform.")
+                return
             result = app.provision_environments(
                 source,
                 editable=editable,
+                wheels=wheels,
                 remote=remote,
                 names=names,
                 requirements={names[0]: dict(specifiers)} if specifiers else None,

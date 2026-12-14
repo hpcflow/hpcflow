@@ -78,6 +78,7 @@ from hpcflow.sdk.core.errors import (
 from hpcflow.sdk.core.warnings import DeprecationWarning_, batch_warnings
 
 if TYPE_CHECKING:
+    from hpcflow.sdk.environments.provisioners.base import EnvironmentProvisioner
     from .environment_checks import PythonEnvironmentCheck
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from logging import Logger
@@ -270,6 +271,7 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _MakeAndSubmitDemoWorkflow(Protocol):
@@ -306,6 +308,7 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _SubmitWorkflow(Protocol):
@@ -324,6 +327,7 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool = False,
         ) -> Mapping[int, Sequence[int]] | None: ...
 
     class _Cancel(Protocol):
@@ -508,6 +512,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         Directory for workflows.
     env_implementations_dir:
         Package-relative directory containing the built-in provisioning catalogue.
+    env_implementation_classes:
+        Application-scoped implementation class registrations. Catalogue ``type``
+        selectors refer to these names; registrations can extend or override defaults.
     data_manifest_dir:
         Directory that contains JSON manifest files for the demonstration data
         ("data.json") and built-in program data ("programs.json").
@@ -570,7 +577,10 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         encoders: Callable | None = None,
         decoders: Callable | None = None,
         remote_import_dir: str | None = None,
-        env_implementations_dir: str = "data.env_impl",
+        env_implementations_dir: str = "data.environments",
+        env_implementation_classes: (
+            Mapping[str, type[EnvironmentProvisioner]] | None
+        ) = None,
     ):
         SDK_logger.info(f"Generating {self.__class__.__name__} {name!r}.")
 
@@ -594,6 +604,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         self.remote_import_dir = remote_import_dir
         #: Package-relative directory containing built-in environment recipes and locks.
         self.env_implementations_dir = env_implementations_dir
+        self.env_implementation_classes = dict(env_implementation_classes or {})
         #: Arguments for pytest.
         self.pytest_args = pytest_args
         #: Directory for scripts.
@@ -3191,6 +3202,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3264,6 +3276,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3328,6 +3343,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3512,6 +3528,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3582,6 +3599,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3644,6 +3664,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3670,6 +3691,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ) -> Mapping[int, Sequence[int]] | None:
         """
         Submit an existing {app_name} workflow.
@@ -3695,6 +3717,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait:
             Whether to wait for the submission to complete.
+        check_envs:
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
         follow:
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3731,6 +3756,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 wait=wait,
                 follow=follow,
                 delete=delete,
+                check_envs=check_envs,
                 return_idx=True,
                 tasks=tasks,
                 quiet=quiet,
@@ -3743,6 +3769,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modify_js=modify_js,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
         )
         return None
 
@@ -4204,16 +4231,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         return f"{import_dir.rstrip('/')}/{relative_path}"
 
     def provision_environments(
-        self, source: str | Path = "builtin://env_impl.yaml", **options: Any
+        self, source: str | Path = "builtin://catalogue.yaml", **options: Any
     ) -> list[dict[str, Any]]:
         """Plan or provision execution environments from a site-owned manifest."""
-        from hpcflow.sdk.env_impl import provision_environments
+        from hpcflow.sdk.environments import provision_environments
 
         return provision_environments(self, source, **options)
 
     def setup_site(self, site: str, **options: Any) -> dict[str, Any]:
         """Import site configuration and apply its environment implementation preferences."""
-        from hpcflow.sdk.env_impl import setup_site
+        from hpcflow.sdk.environments import setup_site
 
         return setup_site(self, site, **options)
 

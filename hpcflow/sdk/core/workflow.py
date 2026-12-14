@@ -4327,6 +4327,7 @@ class Workflow(AppAware):
         tasks: Sequence[int] | None = None,
         quiet: bool = False,
         timeit: bool = False,
+        check_envs: bool = False,
         follow: bool = False,
     ) -> tuple[Sequence[SubmissionFailure], Mapping[int, Sequence[int]]]:
         """Submit outstanding EARs for execution.
@@ -4348,6 +4349,9 @@ class Workflow(AppAware):
             If True, pause before submitting each jobscript, print the new jobscript's
             path and await confirmation before continuing submission. This allows ad hoc
             modifications to the jobscript to be made.
+        check_envs
+            Run available environment checks locally before launching any jobs.
+            Report unsupported environments. No installations or image pulls are made.
         follow
             Require direct schedulers for all outstanding jobscripts before submission.
         timeit: bool
@@ -4390,6 +4394,10 @@ class Workflow(AppAware):
                 for js_idx in sub.outstanding_jobscripts
             )
 
+        if check_envs:
+            for sub in pending:
+                sub.check_environments(quiet=quiet)
+
         # submit all pending submissions:
         exceptions: list[SubmissionFailure] = []
         submitted_js: dict[int, list[int]] = {}
@@ -4428,6 +4436,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]]: ...
@@ -4449,6 +4458,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
     ) -> None: ...
@@ -4469,6 +4479,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]] | None:
@@ -4498,6 +4509,9 @@ class Workflow(AppAware):
             If True, print any jobscript submission standard output, otherwise hide it.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before launching any jobs.
+            Report unsupported environments. No installations or image pulls are made.
         follow
             If True, follow jobscript stdout and stderr until execution completes.
             Implies `wait`. Ctrl+C stops following without cancelling execution.
@@ -4558,6 +4572,7 @@ class Workflow(AppAware):
                     quiet=quiet,
                     timeit=timeit,
                     follow=follow,
+                    check_envs=check_envs,
                 )
 
         if exceptions:

@@ -14,7 +14,7 @@ from hpcflow.sdk.core.utils import read_YAML_str, substitute_string_vars
 if TYPE_CHECKING:
     from hpcflow.sdk.app import BaseApp
 
-BUILTIN_CATALOGUE = "builtin://env_impl.yaml"
+BUILTIN_CATALOGUE = "builtin://catalogue.yaml"
 
 
 def contained_reference(reference: str) -> str:
@@ -85,14 +85,9 @@ def platform_matches(selectors: Sequence[str]) -> bool:
     )
 
 
-def select_definitions(
-    app: BaseApp,
-    source: str,
-    names: Sequence[str],
-    requirements: Mapping[str, Mapping[str, str]],
-    variables: Mapping[str, str],
-) -> list[tuple[str, dict[str, Any], str, str | None]]:
-    # Import here to share URI containment rules without making resource reads depend on a backend.
+def _load_catalogue(
+    app: BaseApp, source: str, variables: Mapping[str, str]
+) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
     from . import relative_source
 
     document = read_document(app, source)
@@ -115,6 +110,17 @@ def select_definitions(
         if "catalogue" in document:
             raise ValueError("Nested catalogue references are not supported.")
         source = catalogue_source
+    return document, source, selections
+
+
+def select_definitions(
+    app: BaseApp,
+    source: str,
+    names: Sequence[str],
+    requirements: Mapping[str, Mapping[str, str]],
+    variables: Mapping[str, str],
+) -> list[tuple[str, dict[str, Any], str, str | None]]:
+    document, source, selections = _load_catalogue(app, source, variables)
     environments = mapping(document.get("environments"), "environments")
     installations = mapping(document.get("installations", {}), "installations")
     available = selections if selections is not None else environments
@@ -145,9 +151,7 @@ def select_definitions(
             constraints[key] = value
         if any(not isinstance(value, str) for value in constraints.values()):
             raise ValueError("Requirement specifier values must be strings.")
-        variants = environments.get(name)
-        if not isinstance(variants, list):
-            variants = [variants]
+        variants = _variants(environments.get(name), name)
         matches = []
         for raw in variants:
             variant = mapping(raw, f"Environment {name}")
@@ -156,11 +160,16 @@ def select_definitions(
             )
             if all(specifiers.get(key) == value for key, value in constraints.items()):
                 matches.append(variant)
+        if not constraints and len(matches) > 1:
+            defaults = [variant for variant in matches if variant.get("default", False)]
+            if defaults:
+                matches = defaults
         if len(matches) != 1:
             raise ValueError(
                 f"Expected exactly one definition for {name!r} matching {constraints!r}; found {len(matches)}. Specify version/specifiers explicitly."
             )
         definition = dict(matches[0])
+        definition.pop("default", None)
         installation = definition.pop("installation", None)
         if installation is not None:
             if not isinstance(installation, str) or installation not in installations:
@@ -189,3 +198,113 @@ def select_definitions(
             )
         )
     return result
+
+
+def _variants(raw: Any, name: str) -> list[dict[str, Any]]:
+    variants = raw if isinstance(raw, list) else [raw]
+    result = [mapping(item, f"Environment {name}") for item in variants]
+    if any(not isinstance(item.get("default", False), bool) for item in result):
+        raise ValueError(f"Environment {name!r}: default must be a boolean.")
+    if sum(item.get("default", False) for item in result) > 1:
+        raise ValueError(f"Environment {name!r} has multiple defaults.")
+    return result
+
+
+def describe_catalogue(
+    app: BaseApp,
+    source: str = BUILTIN_CATALOGUE,
+    *,
+    names: Sequence[str] = (),
+    variables: Mapping[str, str] | None = None,
+    remote: bool = False,
+) -> list[dict[str, Any]]:
+    """List choices without evaluating recipes, reading locks or running tools."""
+    source = str(app.resolve_import_path(source, remote=remote))
+    document, source, selections = _load_catalogue(app, source, variables or {})
+    environments = mapping(document.get("environments"), "environments")
+    installations = mapping(document.get("installations", {}), "installations")
+    available = selections if selections is not None else environments
+    requested = list(names or available)
+    unknown = set(requested) - available.keys()
+    if unknown:
+        raise ValueError(f"Unknown provisioning environments: {sorted(unknown)}")
+    rows = []
+    for name in requested:
+        variants = _variants(environments.get(name), name)
+        selection = (
+            mapping(available[name], "Selection") if selections is not None else {}
+        )
+        constraints = mapping(
+            substitute(selection.get("specifiers", {}), variables or {}), "specifiers"
+        )
+        for variant in variants:
+            specifiers = mapping(variant.get("specifiers", {}), "specifiers")
+            if not all(
+                specifiers.get(key) == value for key, value in constraints.items()
+            ):
+                continue
+            definition = variant
+            if "installation" in variant:
+                reference = variant["installation"]
+                if not isinstance(reference, str) or reference not in installations:
+                    raise ValueError(
+                        f"Unknown installation reference for {name!r}: {reference!r}"
+                    )
+                definition = mapping(installations[reference], "Installation")
+            implementations = mapping(
+                definition.get("implementations"), "implementations"
+            )
+            rows.append(
+                {
+                    "name": name,
+                    "specifiers": specifiers,
+                    "default": len(variants) == 1 or variant.get("default", False),
+                    "methods": list(implementations),
+                    "supported_methods": [
+                        method
+                        for method, implementation in implementations.items()
+                        if platform_matches(
+                            mapping(implementation, "Implementation").get(
+                                "platforms", ["nt", "posix"]
+                            )
+                        )
+                    ],
+                }
+            )
+    return rows
+
+
+def provisioning_info(
+    app: BaseApp, root: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """Describe storage locations without creating directories or bootstrapping UV."""
+    from pathlib import Path
+    from .provisioners.uv import UV_VERSION, target_platform
+
+    managed = (
+        Path(root).expanduser().resolve()
+        if root is not None
+        else app.user_data_dir / "provisioning"
+    )
+    executable = "uv.exe" if os.name == "nt" else "uv"
+    return {
+        "provisioning_root": str(managed),
+        "python_environments": str(managed / "envs" / "uv-<fingerprint>"),
+        "managed_sifs": str(managed / "envs" / "<engine>-<fingerprint>" / "image.sif"),
+        "uv_version": UV_VERSION,
+        "uv_executable": str(
+            managed / "tools" / "uv" / UV_VERSION / target_platform() / executable
+        ),
+        "uv_cache": str(managed / "cache"),
+        "managed_python": str(managed / "python"),
+        "resolution_records": str(managed / "resolutions"),
+        "configuration_directory": str(app.config.config_directory),
+        "registered_environments": str(
+            app.config.config_directory / "provisioned_envs.yaml"
+        ),
+        "imported_environments": str(
+            app.config.config_directory / "configured_envs.yaml"
+        ),
+        "docker_images": "Stored by the selected Docker daemon",
+        "note": "Paths describe this host/root; saved registrations may use other roots. No provisioning directories or tools were created.",
+    }

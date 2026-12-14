@@ -216,6 +216,16 @@ follow_option = click.option(
     default=False,
 )
 #: Standard option
+check_envs_option = click.option(
+    "--check-envs",
+    is_flag=True,
+    default=False,
+    help=(
+        "Run available environment checks on the submission host before launching jobs. "
+        "Report unsupported environments. Does not install packages or pull images."
+    ),
+)
+#: Standard option
 delete_option = click.option(
     "--delete",
     help=(
@@ -565,6 +575,7 @@ _add_doc_from_help(
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,

@@ -207,7 +207,7 @@ class Submission(JSONLike):
             else:
                 if env_i not in envs:
                     if env_i.provisioning is not None:
-                        from hpcflow.sdk.env_impl.editable import EditableSource
+                        from hpcflow.sdk.environments.editable import EditableSource
 
                         snapshot = copy.deepcopy(env_i.provisioning)
                         sources = snapshot.get("installation", {}).get(
@@ -1213,6 +1213,34 @@ class Submission(JSONLike):
         with path.open("wt", newline="\n") as fp:
             fp.write(js_funcs_str)
 
+    def check_environments(self, quiet: bool = False) -> list[dict[str, Any]]:
+        """Check saved environments required by outstanding jobs on this host.
+
+        Failed checks abort submission even when ignore_errors is enabled. Checks
+        use the configured default shell and do not guarantee batch-node readiness.
+        """
+        from hpcflow.sdk.environments.checks import check_environment
+
+        reports: list[dict[str, Any]] = []
+        checked: set[tuple[tuple[str, ...], tuple[Any, ...]]] = set()
+        runs_by_jobscript = self.all_EARs_by_jobscript
+        for js_idx in self.outstanding_jobscripts:
+            for run in runs_by_jobscript[js_idx]:
+                key = run.env_spec_hashable
+                if key in checked:
+                    continue
+                checked.add(key)
+                spec = self._app.Action.env_spec_from_hashable(key)
+                environment = self.environments.get(**spec)
+                report = check_environment(self._app, environment)
+                reports.append(report)
+                if not quiet:
+                    print(
+                        f"Environment {environment.name!r} {dict(environment.specifiers)!r}: "
+                        f"{report['status']}"
+                    )
+        return reports
+
     @TimeIt.decorator
     def submit(
         self,
@@ -1222,6 +1250,7 @@ class Submission(JSONLike):
         add_to_known: bool = True,
         quiet: bool = False,
         modify_js: bool = False,
+        check_envs: bool = False,
     ) -> list[int]:
         """Generate and submit the jobscripts of this submission."""
 
@@ -1230,6 +1259,9 @@ class Submission(JSONLike):
         # dependencies if this customised list is passed
 
         outstanding = self.outstanding_jobscripts
+
+        if check_envs:
+            self.check_environments(quiet=quiet)
 
         # get scheduler, shell and OS version information (also an opportunity to fail
         # before trying to submit jobscripts):

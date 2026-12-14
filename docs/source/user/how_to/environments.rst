@@ -382,7 +382,7 @@
     Provisioning manifests and site profiles can contain commands which run during
     setup and workflow execution. Use trusted sources, as with environment imports.
 
-    Applications can also ship a catalogue under ``data/env_impl``. Select a named
+    Applications can also ship a catalogue under ``data/environments``. Select a named
     version from that catalogue without specifying a source file:
 
     .. code-block:: console
@@ -416,3 +416,33 @@
     accessible via ``environment.provisioning``. Its ``submission`` section captures
     fresh Git revision and dirty status for each editable source. This does not
     archive source files or prevent changes after submission.
+
+    Application-aware locks contain third-party dependencies only. Provisioning
+    installs the exact submitting application and SDK versions separately, recording
+    their wheel hashes. Both versions contribute to installation identity. Before
+    publication, repeat ``--wheel PATH`` to supply matching candidate wheels; a
+    package can use either a wheel or editable override. The release validation
+    gate uses candidate wheels and runs before publication.
+
+    Applications can register ``EnvironmentProvisioner`` subclasses using the
+    ``env_implementation_classes`` application option. Catalogue ``type`` selectors
+    choose a registered class while the method key (for example ``docker``) remains
+    available to site preferences. MatFlow owns its DAMASK Docker runtime policy;
+    the SDK also provides generic UV, Docker and imported-definition classes.
+
+Checks before submission
+------------------------
+
+Pass ``--check-envs`` to run available runtime checks before launching jobs::
+
+    {{ app_package_name }} go workflow.yaml --check-envs
+    {{ app_package_name }} workflow /path/to/workflow submit --check-envs
+
+The Python equivalent is ``workflow.submit(check_envs=True)``. Saved environments
+for outstanding jobs are checked before any pending submission launches. Failed
+checks stop submission. Unsupported environments are reported explicitly.
+Python checks exercise the interpreter, imports and application versions; provisioned
+UV environments also check declared editable sources. Docker checks verify the
+local pinned image and run its readiness command. Checks never install packages
+or pull images. They run on the submission host with the default shell, and do
+not establish batch-node readiness. Without the flag, submission is unchanged.

@@ -15,8 +15,8 @@ import pytest
 from hpcflow.app import app as hf
 from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
 from hpcflow.sdk.core.utils import write_YAML_file
-from hpcflow.sdk import env_impl as provision
-from hpcflow.sdk.env_impl import uv
+from hpcflow.sdk import environments as provision
+from hpcflow.sdk.environments.provisioners import uv
 
 
 @pytest.fixture(autouse=True)
@@ -67,15 +67,30 @@ def manifest(tmp_path):
 def installation(monkeypatch, modifiable_config):
     installer = Mock()
 
-    def install(app, command, setup, root):
+    def install(self, command, root):
         if "venv" in command:
             Path(command[-1]).mkdir()
         installer(command)
 
-    monkeypatch.setattr(provision, "_run", install)
-    monkeypatch.setattr(provision, "ensure_uv", Mock(return_value=Path("uv")))
+    original_materialise = provision.applications.materialise
+
+    def materialise(package, root):
+        if package.wheel is not None:
+            return original_materialise(package, root)
+        path = root / (package.package + ".whl")
+        return path, {
+            "package": package.package,
+            "version": package.version,
+            "sha256": "a" * 64,
+            "filename": path.name,
+            "source": "test",
+        }
+
+    monkeypatch.setattr(provision.applications, "materialise", materialise)
+    monkeypatch.setattr(uv.UVProvisioner, "run", install)
+    monkeypatch.setattr(uv, "ensure_uv", Mock(return_value=Path("uv")))
     probe = Mock()
-    monkeypatch.setattr(provision, "check_python_environment", probe)
+    monkeypatch.setattr(uv, "check_python_environment", probe)
     return installer, probe
 
 
@@ -134,8 +149,8 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     first = hf.provision_environments(manifest, root=root)
     assert first[0]["status"] == "created"
     assert first[0]["verified"] is True
-    assert installer.call_count == 2
-    assert "--require-hashes" in installer.call_args.args[0]
+    assert installer.call_count == 4
+    assert any("--require-hashes" in call.args[0] for call in installer.call_args_list)
     assert probe.call_args.kwargs["environment"].name == "provision_test_env"
     environment = hf.envs.get(name="provision_test_env", site="test")
     assert "python" in environment.executables[0].instances[0].command
@@ -143,7 +158,7 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     assert any(Path(source).name == "provisioned_envs.yaml" for source in sources)
     second = hf.provision_environments(manifest, root=root)
     assert second[0]["status"] == "reused"
-    assert installer.call_count == 2
+    assert installer.call_count == 5
     assert probe.call_count == 2
     assert hf.config.environment_sources == sources
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
@@ -182,7 +197,7 @@ def test_import_backend_registers_recipe_without_installer(
     manifest, modifiable_config, monkeypatch
 ):
     bootstrap = Mock()
-    monkeypatch.setattr(provision, "ensure_uv", bootstrap)
+    monkeypatch.setattr(uv, "ensure_uv", bootstrap)
     result = hf.provision_environments(manifest, method="import")
     assert result[0]["verified"] is False
     assert hf.envs.get(name="provision_test_env", site="test").setup == ("echo site",)
@@ -237,13 +252,21 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
     runner = CliRunner()
     result = runner.invoke(
         _make_env_CLI(hf)[0],
-        ["provision", str(manifest), "--dry-run", "--root", str(tmp_path / "managed")],
+        [
+            "provision",
+            "--source",
+            str(manifest),
+            "--all",
+            "--dry-run",
+            "--root",
+            str(tmp_path / "managed"),
+        ],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)[0]["method"] == "uv"
     result = runner.invoke(
         _make_env_CLI(hf)[0],
-        ["provision", str(manifest), "--name", "missing", "--dry-run"],
+        ["provision", "--source", str(manifest), "--name", "missing", "--dry-run"],
     )
     assert result.exit_code == 1 and "Unknown provisioning" in result.output
     profile = tmp_path / "site.yaml"
@@ -325,7 +348,7 @@ def test_conflicting_environment_requires_replace(manifest, tmp_path, installati
     )
     with pytest.raises(provision.ProvisioningError, match="--replace"):
         hf.provision_environments(manifest, root=root)
-    assert installer.call_count == 2
+    assert installer.call_count == 4
     result = hf.provision_environments(manifest, root=root, replace=True)
     assert result[0]["status"] == "created"
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
@@ -369,7 +392,7 @@ def test_uv_rejects_wrong_version(tmp_path, monkeypatch):
 @pytest.fixture
 def catalogue_package(tmp_path, monkeypatch):
     from importlib.resources import files
-    from hpcflow.sdk.env_impl import catalogue
+    from hpcflow.sdk.environments import catalogue
 
     package = "_provisioning_example"
     archive_path = tmp_path / "recipes.zip"
@@ -413,17 +436,18 @@ def catalogue_package(tmp_path, monkeypatch):
     with ZipFile(archive_path, "w") as archive:
         archive.writestr(f"{package}/__init__.py", "")
         archive.writestr(
-            f"{package}/data/env_impl/env_impl.yaml", catalogue_file.read_bytes()
+            f"{package}/data/environments/catalogue.yaml", catalogue_file.read_bytes()
         )
         archive.writestr(
-            f"{package}/data/env_impl/locks/python.txt", b"demo==1 --hash=sha256:abc\n"
+            f"{package}/data/environments/locks/python.txt",
+            b"demo==1 --hash=sha256:abc\n",
         )
         archive.writestr(
-            f"{package}/data/env_impl/locks/new-python.txt",
+            f"{package}/data/environments/locks/new-python.txt",
             b"demo==2 --hash=sha256:def\n",
         )
         archive.writestr(
-            f"{package}/data/env_impl/solver.yaml",
+            f"{package}/data/environments/solver.yaml",
             b"- name: site_solver_env\n  setup: echo solver\n",
         )
     monkeypatch.syspath_prepend(str(archive_path))
@@ -441,7 +465,7 @@ def test_builtin_catalogue_requires_explicit_version(catalogue_package):
     assert len(plans) == 1
     assert plans[0].specifiers == {"version": "1"}
     assert plans[0].requirements == b"demo==1 --hash=sha256:abc\n"
-    assert plans[0].source == "builtin://env_impl.yaml"
+    assert plans[0].source == "builtin://catalogue.yaml"
     assert plans[0].installation == "shared-python"
     with pytest.raises(provision.ProvisioningError, match="found 0"):
         hf.provision_environments(
@@ -475,7 +499,7 @@ def test_shared_installation_has_separate_bindings_and_resolution_records(
     )
     assert [item["status"] for item in result] == ["created", "reused"]
     assert result[0]["prefix"] == result[1]["prefix"]
-    assert installer.call_count == 2
+    assert installer.call_count == 4
     assert probe.call_count == 2
     assert probe.call_args.kwargs["require_application"] is False
     assert hf.envs.get(name="provision_test_env", version="1")
@@ -514,7 +538,7 @@ def test_site_selects_builtin_versions_without_copying_dependencies(
     write_YAML_file(
         {
             "schema_version": 1,
-            "catalogue": "builtin://env_impl.yaml",
+            "catalogue": "builtin://catalogue.yaml",
             "environments": {
                 "provision_test_env": {
                     "specifiers": {"version": "<<var:version>>"},
@@ -544,7 +568,7 @@ def test_site_profile_can_reference_builtin_catalogue(catalogue_package, tmp_pat
         {
             "config": {},
             "provisioning": {
-                "source": "builtin://env_impl.yaml",
+                "source": "builtin://catalogue.yaml",
                 "requirements": {"provision_test_env": {"version": "1"}},
             },
         },
@@ -587,7 +611,7 @@ def test_builtin_cli_version_selection(catalogue_package):
         cli, ["provision", "--specifier", "version", "2", "--dry-run"]
     )
     assert result.exit_code == 2
-    assert "exactly one --name" in result.output
+    assert "exactly one environment name" in result.output
 
 
 @pytest.mark.parametrize(
@@ -599,7 +623,7 @@ def test_builtin_assets_cannot_escape_package(reference):
 
 
 def test_platform_selectors_distinguish_system_and_architecture(monkeypatch):
-    from hpcflow.sdk.env_impl.catalogue import platform_matches
+    from hpcflow.sdk.environments.catalogue import platform_matches
 
     monkeypatch.setattr("platform.system", lambda: "Linux")
     monkeypatch.setattr("platform.machine", lambda: "aarch64")
@@ -695,7 +719,15 @@ def test_cli_reports_record_path_without_dumping_lock_contents(
 ):
     cli, _ = _make_env_CLI(hf)
     result = CliRunner().invoke(
-        cli, ["provision", str(manifest), "--root", str(tmp_path / "managed")]
+        cli,
+        [
+            "provision",
+            "--source",
+            str(manifest),
+            "--all",
+            "--root",
+            str(tmp_path / "managed"),
+        ],
     )
     assert result.exit_code == 0, result.output
     assert '"resolution_file"' in result.output
@@ -828,6 +860,7 @@ def test_editable_cli_accepts_repeated_paths(editable_project, monkeypatch):
         cli,
         [
             "provision",
+            "--all",
             "--dry-run",
             "--editable",
             str(editable_project),
@@ -862,9 +895,11 @@ def test_editable_site_without_provisioning_fails_before_config_import(
 
 
 def test_editable_provenance_handles_missing_git(editable_project, monkeypatch):
-    from hpcflow.sdk.env_impl.editable import EditableSource
+    from hpcflow.sdk.environments.editable import EditableSource
 
-    monkeypatch.setattr("hpcflow.sdk.env_impl.editable.shutil.which", lambda name: None)
+    monkeypatch.setattr(
+        "hpcflow.sdk.environments.editable.shutil.which", lambda name: None
+    )
     data = EditableSource("hpcflow", editable_project).provenance()
     assert data["mutable"] is True
     assert data["revision"] is None and data["dirty"] is None
@@ -922,7 +957,7 @@ def test_editable_sources_only_apply_to_uv_in_mixed_plans(manifest, editable_pro
     ],
 )
 def test_generic_editable_distribution_names(metadata, tmp_path):
-    from hpcflow.sdk.env_impl.editable import resolve_sources
+    from hpcflow.sdk.environments.editable import resolve_sources
 
     filename, text = metadata
     (tmp_path / filename).write_text(text, encoding="utf-8")
@@ -949,3 +984,127 @@ def test_editable_order_does_not_change_installation(
         "formable",
         "hpcflow",
     }
+
+
+def test_downstream_installation_identity_tracks_sdk_version(manifest, monkeypatch):
+    monkeypatch.setattr(hf, "package_name", "matflow")
+    first = provision.plan_environments(hf, manifest)[0]
+    monkeypatch.setattr(provision.applications, "engine_version", "new-sdk-version")
+    second = provision.plan_environments(hf, manifest)[0]
+    assert first.fingerprint != second.fingerprint
+
+
+def test_application_pins_are_rejected_in_dependency_locks(manifest, tmp_path):
+    (tmp_path / "python.txt").write_text(
+        "hpcflow==0.5.0 --hash=sha256:abc\n", encoding="utf-8"
+    )
+    with pytest.raises(provision.ProvisioningError, match="out of dependency locks"):
+        hf.provision_environments(manifest, dry_run=True)
+
+
+def test_candidate_wheel_is_recorded_and_reused(manifest, tmp_path, installation):
+    wheel = tmp_path / f"hpcflow-{hf.version}-py3-none-any.whl"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr(
+            f"hpcflow-{hf.version}.dist-info/METADATA",
+            f"Name: hpcflow\nVersion: {hf.version}\n",
+        )
+    first = hf.provision_environments(
+        manifest, root=tmp_path / "managed", wheels=[wheel]
+    )[0]
+    expected = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    assert (
+        first["resolution"]["installation"]["application_packages"][0]["sha256"]
+        == expected
+    )
+    repeated = hf.provision_environments(
+        manifest, root=tmp_path / "managed", wheels=[wheel]
+    )[0]
+    assert repeated["status"] == "reused"
+    assert (
+        repeated["resolution"]["installation"]["application_packages"][0]["sha256"]
+        == expected
+    )
+
+
+def test_cli_forwards_candidate_wheels(tmp_path, monkeypatch):
+    wheel = tmp_path / "candidate.whl"
+    wheel.touch()
+    provisioner = Mock(return_value=[])
+    monkeypatch.setattr(hf, "provision_environments", provisioner)
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(
+        cli, ["provision", "--all", "--wheel", str(wheel), "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert provisioner.call_args.kwargs["wheels"] == (wheel,)
+
+
+def test_site_uv_reuses_builtin_stack_and_adds_native_executables(
+    catalogue_package, tmp_path
+):
+    path = tmp_path / "site-catalogue.yaml"
+    definition = {
+        "base_installation": "shared-python",
+        "setup": ["module load solver"],
+        "executables": [
+            {
+                "label": "solver",
+                "instances": [
+                    {
+                        "command": "solver --input data",
+                        "num_cores": 1,
+                        "parallel_mode": None,
+                    }
+                ],
+            }
+        ],
+    }
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "environments": {"module_env": {"implementations": {"uv": definition}}},
+        },
+        path,
+    )
+    plan = provision.plan_environments(hf, path)[0]
+    assert plan.requirements == b"demo==1 --hash=sha256:abc\n"
+    assert plan.implementation["requirements"] == "builtin://locks/python.txt"
+    environment = plan.provider.get_environment(plan.prefix)
+    assert {item.label for item in environment.executables} == {"python_script", "solver"}
+    assert environment.setup == ("module load solver",)
+    assert (
+        environment.executables.get(label="solver").instances[0].command
+        == "solver --input data"
+    )
+    definition["executables"][0]["instances"][0]["command"] = "other-solver"
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "environments": {"module_env": {"implementations": {"uv": definition}}},
+        },
+        path,
+    )
+    assert provision.plan_environments(hf, path)[0].fingerprint != plan.fingerprint
+
+
+def test_uv_extra_executable_cannot_replace_managed_python(catalogue_package):
+    provider = uv.UVProvisioner(
+        hf,
+        "test",
+        {},
+        {
+            "base_installation": "shared-python",
+            "executables": [
+                {"label": "python_script", "instances": [{"command": "other-python"}]}
+            ],
+        },
+    )
+    with pytest.raises(ValueError, match="cannot replace python_script"):
+        provider.prepare("site.yaml", {})
+
+
+def test_unknown_uv_base_installation_is_rejected(catalogue_package):
+    provider = uv.UVProvisioner(hf, "test", {}, {"base_installation": "missing"})
+    with pytest.raises(ValueError, match="No built-in UV installation"):
+        provider.prepare("site.yaml", {})

@@ -521,3 +521,27 @@ def test_cli_make_demo_workflow_with_resource_update(tmp_path, cli_runner):
     wkt = hf.Workflow(wk_path).template
     assert wkt.resources.get().resources_id == resources_id
     assert wkt.resources.get().random_seed == 0  # check this item still exists
+
+
+@pytest.mark.parametrize("option", [[], ["--check-envs"]])
+def test_cli_submit_check_envs(option: list[str]) -> None:
+    workflow = Mock(spec=Workflow)
+    command = _make_workflow_CLI(hf).commands["submit"]
+    result = CliRunner().invoke(command, option, obj=workflow)
+    assert result.exit_code == 0, result.output
+    assert workflow.submit.call_args.kwargs["check_envs"] == bool(option)
+
+
+@pytest.mark.parametrize("demo", [False, True])
+@pytest.mark.parametrize("option", [[], ["--check-envs"]])
+def test_cli_go_check_envs(demo: bool, option: list[str]) -> None:
+    app = Mock(wraps=hf)
+    if demo:
+        command = get_demo_workflow_CLI(app).commands["go"]
+        submit = app.make_and_submit_demo_workflow = Mock()
+    else:
+        command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+        submit = app.make_and_submit_workflow = Mock()
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["check_envs"] == bool(option)

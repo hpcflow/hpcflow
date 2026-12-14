@@ -25,6 +25,7 @@ from hpcflow.sdk.cli_common import (
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -209,6 +210,7 @@ def get_demo_workflow_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -247,6 +249,7 @@ def get_demo_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool = False,
     ):
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
@@ -271,6 +274,7 @@ def get_demo_workflow_CLI(app: BaseApp):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,
