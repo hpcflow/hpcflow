@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import shlex
+import subprocess
 from subprocess import CompletedProcess
 from unittest.mock import Mock
 
@@ -11,6 +13,7 @@ from hpcflow.app import app as hf
 from hpcflow.sdk import environments
 from hpcflow.sdk.core.utils import write_YAML_file
 from hpcflow.sdk.environments.provisioners import docker
+from hpcflow.sdk.submission.shells import get_shell
 
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "example/solver@" + DIGEST
@@ -240,6 +243,72 @@ def test_generic_docker_has_no_solver_specific_runtime_policy(definition):
     assert "another_solver" in custom.get_run_arguments()
     assert "SOLVER_MODE=a b" in custom.get_run_arguments()
     assert "--ipc" in custom.get_command()
+
+
+@pytest.mark.parametrize("runtime_value", ["7", None])
+def test_runtime_environment_is_expanded_only_for_workflow_commands(
+    definition, tmp_path, runtime_value
+):
+    class RuntimeDocker(docker.DockerProvisioner):
+        def get_environment_variables(self):
+            return {"OMP_NUM_THREADS": "1"}
+
+        def get_runtime_environment_variables(self):
+            return {"OMP_NUM_THREADS": "MATFLOW_RUN_NUM_THREADS"}
+
+    provider = RuntimeDocker(hf, "solver", {}, definition)
+    assert "OMP_NUM_THREADS=1" in provider.get_run_arguments()
+    command = provider.get_command()
+    shell_name = hf.config.default_shell
+    output = tmp_path / "docker-arguments.txt"
+    if shell_name == "bash":
+        assignment = (
+            f"export MATFLOW_RUN_NUM_THREADS={runtime_value}"
+            if runtime_value is not None
+            else "unset MATFLOW_RUN_NUM_THREADS"
+        )
+        contents = (
+            f"docker() {{ printf '%s\\n' \"$@\" > {shlex.quote(str(output))}; }}\n"
+            f"{assignment}\n{command}\n"
+        )
+    else:
+        assignment = (
+            f"$env:MATFLOW_RUN_NUM_THREADS = '{runtime_value}'"
+            if runtime_value is not None
+            else "Remove-Item Env:MATFLOW_RUN_NUM_THREADS -ErrorAction SilentlyContinue"
+        )
+        contents = (
+            f"function docker {{ $args | Set-Content -LiteralPath '{output}' }}\n"
+            f"{assignment}\n{command}\n"
+        )
+    script = tmp_path / ("check.sh" if shell_name == "bash" else "check.ps1")
+    script.write_text(contents, encoding="utf-8", newline="\n")
+    settings = hf.config.shells.get(shell_name)
+    shell = get_shell(shell_name, **(settings["defaults"] if settings else {}))
+    subprocess.run(
+        shell.get_command_file_launch_command(str(script)),
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    arguments = output.read_text(encoding="utf-8").splitlines()
+    environment_arg = arguments[arguments.index("--env") + 1]
+    assert environment_arg == f"OMP_NUM_THREADS={runtime_value or '1'}"
+
+
+def test_readiness_check_uses_runtime_environment_default(definition, image_calls):
+    class RuntimeDocker(docker.DockerProvisioner):
+        def get_environment_variables(self):
+            return {"OMP_NUM_THREADS": "1"}
+
+        def get_runtime_environment_variables(self):
+            return {"OMP_NUM_THREADS": "MATFLOW_RUN_NUM_THREADS"}
+
+    provider = RuntimeDocker(hf, "solver", {}, definition)
+    provider.check(provider.get_environment())
+    arguments = image_calls[-1]
+    assert arguments[arguments.index("--env") + 1] == "OMP_NUM_THREADS=1"
 
 
 def test_app_docker_subclass_is_selected_recorded_and_scoped(

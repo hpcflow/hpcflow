@@ -27,20 +27,28 @@ contain these handoffs; use their branch logs for their own checkpoint hashes.
 
 Important outstanding integration/release blockers preserved in this checkpoint:
 
-1. MatFlow's user-edited `pyproject.toml`/`poetry.lock` still use the development
-   dependency `hpcflow = {path = "../hpcflow", develop = true}`. Keep the sibling
-   checkout for local development. Before CI/release integration, replace it with
-   the agreed portable dependency or arrange a compatible checkout layout.
-   Current standalone GitHub jobs cannot assume that sibling exists.
-2. `.github/workflows/test-demos.yml` retains a non-provisioning fallback calling
-   `env setup python-all` and `env setup damask`. Those commands now deliberately
-   fail with migration guidance. Migrate that fallback and ensure a capable SDK
-   is installed **before** invoking the new provisioning path. Do not re-enable
-   retired configurator bodies to hide the CI mismatch.
-3. Three existing MatFlow DAMASK policy tests still expect OpenMP=1 while the
-   user's application policy uses the literal workflow thread variable. Resolve
-   explicit runtime substitution/readiness defaults and update tests together.
-   The focused passing suites below do not claim the full MatFlow suite passes.
+1. Resolved (follow-up): MatFlow now depends on
+   `hpcflow = {git = "https://github.com/hpcflow/hpcflow.git", branch = "feat/environment-provisioning"}`;
+   `poetry.lock` pins the commit. After pushing new SDK commits, run
+   `poetry update hpcflow` in MatFlow to move the pin. For local development,
+   editable-install the sibling checkout over it (`pip install --no-deps -e ../hpcflow`).
+   MatFlow cannot be published to PyPI with a Git dependency: release the SDK
+   first, then `bump-downstream.yml` (`poetry add hpcflow@VERSION`) replaces it.
+   Note that the SDK branch still reports version 0.5.0; without `--wheel`,
+   provisioning would fetch the different published 0.5.0 wheel from PyPI.
+2. Updated (follow-up): MatFlow demo CI and release validation provision DAMASK
+   and its parser with `matflow env provision`, then pass the registered source
+   file to the scientific test via `--with-env-source`. The retired-command
+   fallback and the intermediate `--provision-damask` pytest option are gone.
+   Repeat-provisioning checks belong in the SDK suite, not in MatFlow's tests.
+   Demo CI builds an HPCFlow wheel from the locked Git commit or the manual
+   `hpcflow-ref` input. Windows CLI provisioning with editable checkouts and
+   the DAMASK stress-strain regression passed; not yet run on GitHub.
+3. Resolved (follow-up): MatFlow's DAMASK Docker policy now expands
+   `MATFLOW_RUN_NUM_THREADS` in submitted Bash/PowerShell commands, with a
+   runtime fallback and host-side readiness default of `OMP_NUM_THREADS=1`.
+   Explicit catalogue environment values remain authoritative. The SDK's
+   generic Docker policy is unchanged.
 
 Latest completed verification: 290 SDK tests (four skips), 35 focused MatFlow
 unit tests (two native skips), SDK mypy 321 files, focused MatFlow mypy, three
@@ -48,6 +56,15 @@ Sphinx sites/138 local HTML checks/36 docs tests, and 18 matflow-sites tests.
 Windows native Gmsh and Exodus integration probes passed earlier. Cluster and
 release/native scientific limitations below remain open. Do not interpret this
 checkpoint as a production release or complete CI validation.
+
+Latest DAMASK thread-policy follow-up: the SDK Docker renderer expands declared
+workflow-shell variables at execution while readiness uses the static fallback.
+MatFlow maps `MATFLOW_RUN_NUM_THREADS` to OpenMP, defaults to one thread when the
+allocation is absent, and permits explicit catalogue environment overrides.
+Validation: 21 SDK Docker tests, 10 MatFlow policy tests, a real CLI-provisioned
+DAMASK demo (one passed, two skipped), and SDK mypy on 321 files passed. Focused
+MatFlow mypy passed with `import-untyped` disabled because the configured
+environment lacks psutil stubs; GitHub CI has not yet run.
 
 ## Latest follow-up: catalogue defaults and provisioning discovery
 
@@ -156,9 +173,9 @@ outside uploaded artifacts. Exploratory scratch scripts are not the maintained
 test entry point. All source/docs changes remain uncommitted.
 
 Next substantial gaps: a defined Proteus/MOOSE solver image/artifact and launch
-policy; explicit job runtime thread/rank substitution versus readiness defaults;
-and native/site-managed checks on actual clusters. Do not pick an arbitrary
-Proteus image or claim post-processing validation establishes solver correctness.
+policy, plus native/site-managed checks on actual clusters. Do not pick an
+arbitrary Proteus image or claim post-processing validation establishes solver
+correctness.
 
 ## Current status: configurators retired
 
@@ -174,10 +191,10 @@ Retired CLI command names remain migration-only tombstones: old arguments are
 accepted without checking paths, and errors point to provisioning without a
 traceback or environment save. Helpers no longer retain mutable-tag or archive
 side effects. Managed registry sources require digests; local artifacts have the
-documented alternatives. The SDK command flags/helpers introduced solely for
-legacy missing-image pulls and thread-variable expansion were removed as unused;
-managed execution still never pulls at job/submission-check time. Existing user
-DAMASK Docker environment-variable policy remains untouched.
+documented alternatives. The SDK Docker renderer now separately supports
+application-declared workflow-shell variables, keeping static values for
+readiness checks. MatFlow's DAMASK provisioner uses this for OpenMP thread
+selection; managed execution still never pulls at job/submission-check time.
 
 MatFlow regression tests now assert migration errors/no side effects instead of
 legacy-definition parity, and MATLAB tests cover the provisioner directly.
@@ -211,14 +228,14 @@ is permitted in submission checks. `engine` supports custom executable paths.
 `env_configure_damask` now calls common launch/load/build command builders. It
 retains legacy direct archive side effects, 1–100 core definition and mutable-tag
 behaviour, without managed records. Runtime thread expansion is explicit for the
-legacy adapter; the user's DamaskDockerProvisioner environment-variable override
-was not altered. That existing managed-policy value is still passed as a literal
-container environment value by generic argument quoting; a future explicit
-runtime-variable policy must reconcile job expansion with readiness defaults. Managed sources and default core/thread choices remain explicit
-catalogue policy. MOOSE is still an independent legacy implementation to migrate.
+legacy adapter. The managed DAMASK policy also expands the workflow thread count,
+using 1 as the readiness and missing-allocation default. Managed sources and
+default core/thread choices remain explicit catalogue policy. MOOSE is still an
+independent legacy implementation to migrate.
 
-Docker and Apptainer base policy versions and MatFlow's DAMASK Docker class version
-are now 2; older saved environments need reprovisioning/fresh submissions. No
+Docker and Apptainer base policy versions are 2; MatFlow's DAMASK Docker class
+policy version is now 3. Older saved environments need reprovisioning/fresh
+submissions. No
 compatibility shim was added. New source helpers/tests live under the SDK's
 `environments/provisioners/container_sources.py` and
 `tests/unit/test_container_sources.py`. Native Linux build/execution and real Docker
@@ -304,10 +321,9 @@ Preserve user edits, particularly:
 
 - MatFlow `matflow/data/workflows/tension_DAMASK_Al.yaml`.
 - MatFlow `pyproject.toml` local SDK dependency `../hpcflow`, and `poetry.lock`.
-- `DamaskDockerProvisioner.get_environment_variables()` currently contains the
-  user's `OMP_NUM_THREADS: "$MATFLOW_RUN_NUM_THREADS "` change, including the
-  trailing space. Three older policy tests expect `OMP_NUM_THREADS=1`; do not
-  silently overwrite the user's setting to make those tests pass.
+- The user's DAMASK OpenMP policy is based on the workflow's
+  `MATFLOW_RUN_NUM_THREADS`. Runtime expansion now preserves that policy while
+  using 1 for readiness checks and as a missing-allocation fallback.
 
 ## Terminology and intended user paths
 
@@ -567,8 +583,8 @@ Earlier implementation checks (not rerun for documentation-only changes):
    permissions, storage, versions and launch checks, then publish and wire the
    new remote source. Do not switch old clients to an incompatible schema.
 5. Resolve the Windows workflow ZIP replacement issue separately from DREAM.3D
-   launch compatibility. Update tests after agreement on the user's DAMASK
-   OpenMP policy. Clean up the legacy typing errors as a separate bounded task.
+   launch compatibility. Clean up the legacy typing errors as a separate
+   bounded task.
 6. Keep the setup decision table, terminology, diagram and examples synchronized.
    Avoid a second undocumented entry point for each newly supported package.
 

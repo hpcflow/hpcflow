@@ -110,6 +110,10 @@ class DockerProvisioner(EnvironmentProvisioner):
     def get_environment_variables(self) -> Mapping[str, str]:
         return self.definition.get("environment", {})
 
+    def get_runtime_environment_variables(self) -> Mapping[str, str]:
+        """Map Docker environment keys to workflow-shell variable names."""
+        return {}
+
     def get_network(self) -> str | None:
         return self.definition.get("network")
 
@@ -147,8 +151,42 @@ class DockerProvisioner(EnvironmentProvisioner):
             )
 
         arguments = self.get_run_arguments()
+        runtime_variables = self.get_runtime_environment_variables()
+        command_arguments = []
+        index = 0
+        while index < len(arguments):
+            argument = arguments[index]
+            if argument == "--env" and index + 1 < len(arguments):
+                name, separator, value = arguments[index + 1].partition("=")
+                variable = runtime_variables.get(name)
+                if variable is not None and separator:
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+                        raise ValueError(
+                            f"Invalid runtime environment variable name: {variable!r}."
+                        )
+                    if not re.fullmatch(r"[A-Za-z0-9_.+-]*", value):
+                        raise ValueError(
+                            "Runtime environment defaults must be simple values."
+                        )
+                    if shell == "bash":
+                        rendered = f'"{name}=${{{variable}:-{value}}}"'
+                    else:
+                        escaped_default = value.replace("'", "''")
+                        rendered = (
+                            f'"{name}=$(if ([string]::IsNullOrEmpty($env:{variable})) '
+                            f"{{ '{escaped_default}' }} "
+                            f'else {{ $env:{variable} }})"'
+                        )
+                    command_arguments.extend([quote(argument), rendered])
+                    index += 2
+                    continue
+            command_arguments.append(quote(argument))
+            index += 1
         command = ("& " if shell == "powershell" else "") + " ".join(
-            quote(arg) for arg in [self.definition.get("engine", "docker"), *arguments]
+            [
+                quote(self.definition.get("engine", "docker")),
+                *command_arguments,
+            ]
         )
         if self.definition.get("mount_workdir", True):
             command += (
@@ -279,7 +317,7 @@ class DockerProvisioner(EnvironmentProvisioner):
                 )
         command = [
             executable,
-            *self.get_run_arguments(),
+            *self.get_readiness_run_arguments(),
             image,
             *definition.get("args", []),
             *definition["verify_args"],
@@ -299,6 +337,10 @@ class DockerProvisioner(EnvironmentProvisioner):
                 else {}
             ),
         }
+
+    def get_readiness_run_arguments(self) -> list[str]:
+        """Return container arguments for host-side readiness checks."""
+        return self.get_run_arguments()
 
 
 def _call(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
