@@ -26,19 +26,18 @@ Latest discovery/default follow-up: shared provisioning docs now use positional
 environment names, `--source` for manifest paths, explicit `--all`, read-only
 `--show` and storage `--info`. They document per-variant boolean `default: true`,
 explicit-specifier precedence and DAMASK/parser defaults of 3.1.0. Old positional
-source snippets below are historical: the Python suite now runs as
-`matflow env provision --source builtin://python-suite.yaml --all`. Snapshot and
-MatFlow's UV README/migration messages are updated with this syntax. SDK default
+source snippets below are historical: use `matflow env provision --all-python`.
+The separate built-in `python-suite.yaml` selection has been removed. SDK default
 selection never infers latest or silently skips required variables/platforms.
 See the environment handoff for code, tests and Poetry entry-point validation.
 
-Latest Python-suite follow-up: shared provisioning prose now documents
-`builtin://python-suite.yaml`, selecting all seven Python roles explicitly. It
+Earlier Python-role follow-up: the catalogue
 adds the scikit-learn role plus pinned Gmsh and PyVista/VTK post-processing recipes,
 explains shared base installation reuse and the `pyvista_version` selector, and
 separates Python tools from native solvers. Python-all's API/CLI are now retired;
 only MOOSE remains an active MatFlow configurator. New native verification lives
-in pytest, with the command documented in MatFlow's test README. Windows native
+in pytest, with the command documented in MatFlow's test README. The UV README
+documents how to add or change environments, dependencies and interpreters. Windows native
 checks passed; Linux wheel resolution is not native execution. The downstream
 shared snapshot is regenerated with the prose. Later status overrides historical
 notes below. See the environment handoff for implementation and evidence paths.

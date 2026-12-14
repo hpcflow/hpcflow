@@ -68,6 +68,12 @@ environment lacks psutil stubs; GitHub CI has not yet run.
 
 ## Latest follow-up: all-python, use-current and Python 3.13 locks
 
+The separate MatFlow `python-suite.yaml` selection has been removed. Use
+`matflow env provision --all-python` for the catalogue defaults or positional
+names and specifiers for an explicit subset. MatFlow's UV README now documents
+how to regenerate and review locks when adding environments, dependencies or
+interpreter support. References to the built-in manifest below are historical.
+
 `env provision` gained `--all-python` and `--use-current`:
 
 - `--all-python` selects every catalogue environment whose preferred
@@ -77,8 +83,8 @@ environment lacks psutil stubs; GitHub CI has not yet run.
   the fewest installations whose locks agree on every shared package for the
   target interpreter (`_minimal_partition`, exact). Each group gets a merged,
   hash-unioned lock; groups of identical fingerprints keep their original
-  installation. Plans report `shared_by`. With the current MatFlow catalogue on
-  managed 3.12: two installations (DefDAP's pandas 3.0.6 vs DAMASK 3.1.0's 2.3.3).
+  installation. Plans report `shared_by`. On 3.12 the default roles would
+  require two groups (DefDAP's pandas 3.0.6 vs DAMASK 3.1.0's 2.3.3).
 - `--use-current` runs `uv pip install --require-hashes` into the active venv or
   conda env (refuses base interpreters and frozen builds), skips application
   wheels, then `pip check` and normal verification (`status: installed-current`).

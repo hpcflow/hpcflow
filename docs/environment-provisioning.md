@@ -4,8 +4,7 @@
 
 Environment names are positional: `matflow env provision gmsh_env`, or several
 names. The source defaults to `builtin://catalogue.yaml`; custom file/URL/builtin
-manifests now use `--source`. Use `--all` explicitly for all selected entries,
-including `matflow env provision --source builtin://python-suite.yaml --all`.
+manifests use `--source`. Use `--all` explicitly for all selected entries.
 Bare invocation prints help; `--show` lists metadata choices without evaluating
 recipes, reading locks or probing tools. `--info` reports this root's UV/tool/cache,
 Python/SIF, registration and resolution paths without provisioning. Existing
@@ -21,25 +20,28 @@ before installing; required local paths/variables are not silently skipped.
 
 ## Python role coverage
 
-The built-in catalogue now covers every former Python-all role. Use
-`matflow env provision --source builtin://python-suite.yaml --all --dry-run` to inspect seven
-explicit selections, then remove `--dry-run` to apply. Repeat `--name` for a subset.
+Use `matflow env provision --all-python --dry-run` to inspect the Python-only
+environments and their default variants, then remove `--dry-run` to apply.
+New Python-only roles are picked up automatically. Use positional names for a
+subset and `--specifier KEY VALUE` to select a specific variant.
 `python_env`/`sklearn_env` share the base installation (scikit-learn 1.10.0), while
 Gmsh 4.15.2 and MOOSE processing via PyVista 0.49.3 have dedicated UV exports.
 The latter uses `pyvista_version`, independently of the native solver version.
-The suite also selects DAMASK parser 3.1.0, Formable 0.1.22 and DefDAP 1.3.1.
+The current defaults also include DAMASK parser 3.1.0, Formable 0.1.22 and
+DefDAP 1.3.1.
 
 `env_configure_python_all` and `env setup python-all` now provide migration errors
-pointing to `matflow env provision --all-python`, which provisions every UV
-environment using the fewest installations whose locks agree. Add `--use-current`
+pointing to `matflow env provision --all-python`, which provisions Python-only
+environments (not DREAM.3D) using the fewest installations whose locks agree. Add `--use-current`
 to install the locked dependencies into the active virtual/conda environment
 (its Python version must be listed in each installation's `python_versions`);
 conflicting groups are then provisioned as managed installations.
-Only the native MOOSE/Proteus configurator remains active. Eight dependency locks
-are maintained by the same export tool. New Windows provisioning/native checks
+Only the native MOOSE/Proteus configurator remains active. See MatFlow's
+[lock maintenance guide](https://github.com/hpcflow/matflow/blob/feat/environment-provisioning/matflow/data/environments/uv/README.md#maintain-the-locks)
+for dependency, catalogue and interpreter changes. Windows provisioning/native checks
 and Linux x64/glibc 2.28 wheel-only resolution passed. Opt-in native tests live in
 MatFlow's pytest suite (`--integration --configure-python-env
---provision-python-suite`); they verify repeat provisioning, real Gmsh meshing and
+--provision-python-suite`); they verify real Gmsh meshing and
 synthetic Exodus parsing with the actual MatFlow script. Linux native execution
 and Proteus solver provisioning remain outstanding.
 
@@ -256,6 +258,61 @@ Python patch versions; the verification report records the actual interpreter us
 `requirements_python.txt` pins versions but has no hashes and cannot be used unchanged.
 This first implementation requires network access for uncached Python distributions
 and wheels; artifact availability is still needed to recreate installations later.
+
+### Lock and catalogue maintenance contract
+
+Applications own their locks; the SDK only consumes them. Whatever tool an
+application uses to generate them, a UV installation must satisfy these rules:
+
+- **Lock content.** `requirements` is a flat, fully hashed requirements file
+  covering third-party dependencies only. The application and HPCFlow are
+  rejected if pinned in it; provisioning installs them separately at the
+  submitting versions (or from `--wheel`/`--editable`). Locks may be universal:
+  entries with environment markers (for example `python_full_version`) are
+  evaluated for the target interpreter.
+- **Interpreters.** `python` is the exact patch release for managed
+  installations. Pin one that the SDK's pinned uv can install on every
+  supported platform. `python_versions` lists every `major.minor` the lock was
+  resolved and validated for; it must include the minor of `python`. It gates
+  `--use-current` and does not affect installation identity. Without it, only
+  the minor of `python` is supported.
+- **Identity.** Installation fingerprints include the lock bytes, the `python`
+  value, setup commands, implementation class/version, the uv version, and the
+  application versions. Any lock or managed-interpreter change therefore creates a new
+  installation instead of altering an existing one; repeat provisioning reuses
+  unchanged installations.
+- **Sharing.** `--all-python` groups environments whose locks select the same
+  version of every common package for the target interpreter. Adding a role or
+  changing a pin may change the number of groups; this is expected, not an
+  error. A role that should never share must use a separate lock whose pins
+  conflict, or a different implementation policy.
+- **Discovery.** `--all-python` selects every environment whose preferred
+  implementation class is Python-only, using its default variant. Adding a
+  catalogue entry is sufficient; there is no separate list to update. Mark
+  exactly one variant `default: true` when a name has several.
+
+Procedure for each kind of change:
+
+1. **Dependency of the application itself:** change the application's runtime
+   requirements, reinstall it, regenerate every lock, then review and validate.
+2. **Dependency of one environment:** change that environment's lock input,
+   regenerate, and check other roles sharing the same lock still want it.
+3. **New environment or variant:** reuse an existing installation if its lock
+   already covers the stack. Otherwise add a lock and an `installations` entry
+   with `requirements`, `python`, `python_versions` and `check_imports` for the
+   modules its task scripts import, then reference it from `environments`.
+4. **New Python minor version:** widen the lock's resolution range, regenerate,
+   and add the minor to `python_versions` only for stacks verified on it. Move
+   `python` to the new minor where every dependency supports it; keep the older
+   pin, with a comment naming the blocker, where one does not.
+5. **Validate before committing:** review the lock diffs for unintended churn,
+   check each advertised platform has wheels, provision affected installations
+   for real in a fresh `--root` (and with `--use-current` for non-default
+   minors), run `--all-python --dry-run` to inspect grouping, and commit the
+   lock inputs, generated locks and catalogue together.
+
+MatFlow's commands and file layout for this procedure are in its
+[UV lock README](https://github.com/hpcflow/matflow/blob/feat/environment-provisioning/matflow/data/environments/uv/README.md#maintain-the-locks).
 
 `verify_application` defaults to `true`: verification imports the application and
 HPCFlow and checks versions against the submitting installation. The lock must contain
