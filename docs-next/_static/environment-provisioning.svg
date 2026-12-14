@@ -41,7 +41,7 @@
     <rect class="purple" x="380" y="136" width="4" height="43"/>
     <text x="402" y="153" class="label purple">APPLICATION</text>
     <text x="402" y="191" class="title">Built-in catalogue</text>
-    <text x="402" y="228" class="code">app/data/env_impl/</text>
+    <text x="402" y="228" class="code">app/data/environments/</text>
     <text x="402" y="259" class="body">Implementations + locks</text>
     <text x="402" y="311" class="small">Or a workflow bundle</text>
   </g>
@@ -50,7 +50,7 @@
     <rect class="blue" x="728" y="136" width="4" height="43"/>
     <text x="750" y="153" class="label blue">SITE</text>
     <text x="750" y="191" class="title">Site preferences</text>
-    <text x="750" y="228" class="code">e.g. matflow-configs</text>
+    <text x="750" y="228" class="code">e.g. matflow-sites</text>
     <text x="750" y="259" class="body">Implementation preferences</text>
     <text x="750" y="290" class="body">Module setup + install path</text>
   </g>

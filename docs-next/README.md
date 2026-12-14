@@ -1,5 +1,10 @@
 # Documentation prototype
 
+Continuation notes: [documentation handoff](https://github.com/hpcflow/hpcflow/blob/677995e7b6e7fa8c876e69de02b7cc2df2f7d572/docs/documentation-handoff-2026-12-14.md)
+and [environment provisioning handoff](https://github.com/hpcflow/hpcflow/blob/677995e7b6e7fa8c876e69de02b7cc2df2f7d572/docs/environment-provisioning-handoff-2026-12-14.md).
+These links pin the checkpoint containing the implementation notes, validation,
+repository state and outstanding integration work.
+
 This directory contains three independent Sphinx/Furo sites: `hpcflow/`,
 `matflow/`, and `matflow-landing/`. Furo is the theme used by the pipx site
 inspected for this prototype: <https://pipx.pypa.io/stable/index.html>.

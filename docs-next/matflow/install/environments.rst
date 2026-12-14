@@ -1,42 +1,28 @@
 Choose execution environments
 =============================
 
-For a first local Python workflow, follow :doc:`configure` to
-register and verify the active Python installation before running an example.
+Installing MatFlow does not install every solver used by a workflow. Start with
+:doc:`provisioning`: it provides the setup decision table, terminology, file
+ownership, supported methods and verification limits.
 
-An |app| **environment** is a named execution interface. Its registered definition
-provides setup commands, executable labels and supported core counts. The
-**installation** is the software it invokes, such as a Python virtual environment
-or a cached Docker image. Installing |app| does not install every solver used by
-a workflow.
+Use ``matflow setup SITE`` for a supported cluster, or ``matflow env provision``
+for individual local tools. Existing software can also be connected through this
+path: for example, DREAM.3D accepts a distribution directory, and site recipes
+can refer to existing modules or SIF images. Draft site profiles must currently
+be exported from ``matflow-sites`` and supplied with ``--profile PATH``.
 
-A provisioning **implementation** is a recipe for providing an environment, and a
-**catalogue** groups the available definitions and recipes. See
-:ref:`environment-provisioning-terminology` for the full terminology and examples.
+For the simple first-run Python demonstration, :doc:`configure` registers and
+checks the active interpreter. This deliberately uses your current installation;
+use UV provisioning when you need a managed dependency set.
 
-Start by examining the environments required by the task schemas in your chosen
-workflow. Use an available built-in definition when it matches your machine.
-Otherwise, define the environment in a YAML file and register it through
-``environment_sources`` in your configuration.
+An **environment** describes the commands a task can invoke. An **installation**
+is the software behind those commands. An **implementation** describes how to
+connect the two; a **catalogue** collects those recipes. See
+:ref:`environment-provisioning-terminology` for the full definitions.
 
-Here is a minimal environment for scripts run by the same Python installation:
+Legacy tool-specific setup commands are covered in :doc:`provisioning`, including
+capabilities still awaiting migration. Advanced manual definitions registered
+through ``environment_sources`` remain supported, but do not automatically gain
+provisioning records or runtime checks.
 
-.. code-block:: yaml
-
-   - name: python_env
-     executables:
-       - label: python_script
-         instances:
-           - command: python "<<script_path>>" <<args>>
-             num_cores: 1
-             parallel_mode: null
-
-If a task script imports |app|, its Python virtual environment needs the same
-|app| version as the one used to submit the workflow.
-
-.. note::
-
-   See :doc:`provisioning` for the environment-provisioning model in development,
-   including its application catalogues, site preferences and resolution records.
-
-See :doc:`../user-guide/features/environments` for environment specifiers.
+See :doc:`../user-guide/features/environments` for task environment specifiers.

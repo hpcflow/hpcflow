@@ -22,8 +22,8 @@ to a Python installation created by UV or another environment manager.
    * - **Implementation**
      - A recipe describing one way to provide an environment: the provisioning
        method, dependency lock or image, platform constraints and verification
-       settings. It describes what to provision, not an installation already
-       present on a machine.
+       settings. It can describe creating software or connecting to an existing
+       installation; the recipe is separate from that concrete installation.
      - A UV recipe using Python ``3.12.12`` and ``uv/damask-3.1.0.txt``;
        or a Docker recipe using a pinned image digest.
    * - **Installation**
@@ -36,7 +36,7 @@ to a Python installation created by UV or another environment manager.
      - A collection of environment definitions, versioned implementations and
        referenced assets such as dependency locks. It describes available
        choices, rather than listing what is installed locally.
-     - ``matflow/data/env_impl/env_impl.yaml`` and its supporting files.
+     - ``matflow/data/environments/catalogue.yaml`` and its supporting files.
 
 The relationship is: **a catalogue describes the choices; a task requests an
 environment; the resolver selects an implementation; provisioning creates or
@@ -53,11 +53,13 @@ A software version such as ``3.1.0`` does not identify an implementation or an
 installation by itself. The resolution record captures the selected recipe,
 artifacts and installation details.
 
-Two related terms appear in the configuration:
+Related terms used in setup:
 
-* A **backend** is the SDK code that carries out an implementation, such as the
-  UV or Docker backend. The backend is reusable code; a particular implementation
-  adds the dependencies, image and settings for a particular environment.
+* A **provisioner** is the registered Python class that applies an implementation,
+  such as ``UVProvisioner`` or ``Dream3DProvisioner``. Prefer this term to backend.
+  A particular implementation supplies its dependency locks, image and settings.
+* A **site profile** combines scheduler and shell configuration with environment
+  selections and site-specific launch policy.
 * An **installation definition** is a reusable blueprint in the catalogue's
   ``installations:`` section. That YAML key contains definitions, not existing
   installations. An environment's ``installation:`` reference selects a shared
