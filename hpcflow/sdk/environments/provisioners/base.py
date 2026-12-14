@@ -42,6 +42,9 @@ class EnvironmentProvisioner(ABC):
     method: ClassVar[str]
     implementation_version: ClassVar[str] = "1"
     supports_editables: ClassVar[bool] = False
+    #: True when an installation consists only of a locked Python stack, so it can be
+    #: shared with compatible environments or installed into the active environment.
+    python_only: ClassVar[bool] = False
     tool_version: ClassVar[str | None] = None
     file_name: ClassVar[str] = "provisioned_envs.yaml"
     settings: ClassVar[frozenset[str]] = frozenset({"type", "platforms", "setup"})

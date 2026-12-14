@@ -66,7 +66,41 @@ DAMASK demo (one passed, two skipped), and SDK mypy on 321 files passed. Focused
 MatFlow mypy passed with `import-untyped` disabled because the configured
 environment lacks psutil stubs; GitHub CI has not yet run.
 
-## Latest follow-up: catalogue defaults and provisioning discovery
+## Latest follow-up: all-python, use-current and Python 3.13 locks
+
+`env provision` gained `--all-python` and `--use-current`:
+
+- `--all-python` selects every catalogue environment whose preferred
+  implementation class sets `python_only` (UV; `UVProvisioner` subclasses must
+  opt in, so DREAM.3D is excluded). It replaces the old `setup python-all`
+  (MatFlow's migration errors now point to it). Environments are grouped into
+  the fewest installations whose locks agree on every shared package for the
+  target interpreter (`_minimal_partition`, exact). Each group gets a merged,
+  hash-unioned lock; groups of identical fingerprints keep their original
+  installation. Plans report `shared_by`. With the current MatFlow catalogue on
+  managed 3.12: two installations (DefDAP's pandas 3.0.6 vs DAMASK 3.1.0's 2.3.3).
+- `--use-current` runs `uv pip install --require-hashes` into the active venv or
+  conda env (refuses base interpreters and frozen builds), skips application
+  wheels, then `pip check` and normal verification (`status: installed-current`).
+  With named environments the locks must not conflict; with `--all-python` the
+  largest compatible group uses the current env and the rest are managed.
+- UV implementations accept `python_versions` (major.minor list, must include
+  `python`'s); `--use-current` requires the active version to be listed. Lock
+  compatibility is evaluated with `packaging` markers (new SDK dependency).
+
+MatFlow's uv project now has `requires-python = ">=3.12,<3.14"`. All exports keep
+identical 3.12 pins; 3.13 forks NumPy 2.5.5/numcodecs 0.13.1 (and pandas 2.3.3 for
+DefDAP/legacy parsers). DAMASK 3.0.0a7/a3 parser installations are 3.12-only
+(they need NumPy < 2). Managed environments still use CPython 3.12.12; a
+`--python` choice for managed 3.13 installations is not implemented.
+
+Validation: 86 SDK provisioning tests, SDK mypy 321 files, MatFlow provisioning
+and legacy tests, dry-runs on 3.12 (managed) and 3.13 (current), and a real
+`--all-python --use-current` install of all seven roles into a throwaway Windows
+3.13 venv (single shared group, all verified). Windows `uv pip install` into the
+running environment could fail if it must replace loaded DLLs; not observed.
+
+## Earlier follow-up: catalogue defaults and provisioning discovery
 
 User reported 1581/1650 credits used and requested bounded work plus updated
 handoffs. Implemented the agreed CLI design in SDK `cli.py`:

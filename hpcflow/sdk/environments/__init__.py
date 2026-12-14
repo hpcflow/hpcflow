@@ -6,22 +6,24 @@ separately from the specifiers used to select an execution environment.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, is_dataclass, field
+from dataclasses import asdict, dataclass, is_dataclass, field, replace
 import hashlib
 import json
 import os
 import platform
 from pathlib import Path
 import re
+import sys
 import tempfile
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
+from packaging.markers import Marker, default_environment
 
 from hpcflow.sdk.core.utils import read_YAML_file, read_YAML_str
 from hpcflow.sdk.core.errors import MissingVariableSubstitutionError
 from .provisioners import EnvironmentProvisioner, InstallResult, ProvisioningError
-from .provisioners.uv import exclusive_lock
-from .provisioners.registry import create_implementation
+from .provisioners.uv import UVProvisioner, exclusive_lock
+from .provisioners.registry import create_implementation, implementation_class
 from .editable import EditableSource, resolve_sources
 from . import applications
 from .applications import ApplicationPackage
@@ -55,6 +57,9 @@ class ProvisionPlan:
     provider: EnvironmentProvisioner | None = field(
         default=None, repr=False, compare=False
     )
+    identity: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    current_environment: bool = False
+    shared_by: tuple[str, ...] = ()
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -64,6 +69,8 @@ class ProvisionPlan:
             "fingerprint": self.fingerprint,
             "prefix": str(self.prefix) if self.prefix else None,
             "installation": self.installation,
+            **({"current_environment": True} if self.current_environment else {}),
+            **({"shared_by": list(self.shared_by)} if len(self.shared_by) > 1 else {}),
             "implementation": self.provider.identity() if self.provider else None,
             "application_packages": [
                 package.identity() for package in self.application_packages
@@ -148,19 +155,63 @@ def plan_environments(
     root: str | Path | None = None,
     editable: Sequence[str | Path] = (),
     wheels: Sequence[str | Path] = (),
+    python_only: bool = False,
+    use_current: bool = False,
 ) -> list[ProvisionPlan]:
-    """Resolve inputs and preferences without downloading tools or running commands."""
+    """Resolve inputs and preferences without downloading tools or running commands.
+
+    ``python_only`` selects every environment whose preferred implementation is a
+    pure Python stack and shares installations between environments with compatible
+    locks, using as few installations as possible. ``use_current`` installs into the
+    active Python environment; with ``python_only``, environments whose locks conflict
+    with that installation are provisioned in managed environments.
+    """
     source = str(app.resolve_import_path(source, remote=remote))
+    if use_current and (editable or wheels):
+        raise ProvisioningError(
+            "The active environment already contains the application; "
+            "--use-current cannot be combined with --editable or --wheel."
+        )
+    if python_only and names:
+        raise ProvisioningError("Choose environment names or all Python environments.")
     try:
         editable_sources = resolve_sources(editable)
     except ValueError as exc:
         raise ProvisioningError(str(exc)) from exc
+
+    def is_python_only(name: str, definition: Mapping[str, Any]) -> bool:
+        choices = definition.get("implementations")
+        candidates = [method] if method else definition.get("prefer", list(prefer))
+        if not isinstance(choices, dict) or not isinstance(candidates, list):
+            return False
+        for candidate in candidates:
+            implementation = choices.get(candidate)
+            if not isinstance(implementation, dict):
+                continue
+            allowed = implementation.get("platforms", ["nt", "posix"])
+            if not isinstance(allowed, list) or not platform_matches(allowed):
+                continue
+            try:
+                return implementation_class(
+                    app, candidate, implementation
+                ).python_only
+            except ValueError:
+                return False
+        return False
+
     try:
         definitions = select_definitions(
-            app, source, names, requirements or {}, variables or {}
+            app,
+            source,
+            names,
+            requirements or {},
+            variables or {},
+            include=is_python_only if python_only else None,
         )
     except (ValueError, MissingVariableSubstitutionError) as exc:
         raise ProvisioningError(str(exc)) from exc
+    if python_only and not definitions:
+        raise ProvisioningError("The source selects no Python environments.")
     plans = []
     managed = (
         Path(root).expanduser().resolve()
@@ -209,6 +260,11 @@ def plan_environments(
             lock_bytes = provider.prepare(definition_source, variables or {})
         except ValueError as exc:
             raise ProvisioningError(str(exc)) from exc
+        if use_current and not provider.python_only:
+            raise ProvisioningError(
+                f"--use-current only applies to Python environments; {name!r} uses "
+                f"the {backend!r} implementation."
+            )
         implementation = provider.definition
         application_packages: tuple[ApplicationPackage, ...] = ()
         if provider.verify_application:
@@ -274,6 +330,7 @@ def plan_environments(
                 selected_sources,
                 application_packages,
                 provider,
+                identity,
             )
         )
     if editable_sources and not any(plan.editable_sources for plan in plans):
@@ -286,7 +343,312 @@ def plan_environments(
         raise ProvisioningError(
             "Application wheels require a UV implementation with application verification enabled."
         )
+    if python_only or use_current:
+        plans = _share_installations(
+            plans, managed, use_current=use_current, allow_multiple=python_only
+        )
     return plans
+
+
+@dataclass(frozen=True)
+class _LockEntry:
+    name: str
+    requirement: str
+    marker: str | None
+    hashes: frozenset[str]
+
+
+def _lock_entries(lock: bytes) -> list[_LockEntry]:
+    """Parse a hashed requirements lock, such as one exported by ``uv export``."""
+    entries: list[tuple[str, str, str | None, set[str]]] = []
+    for line in lock.decode("utf-8").splitlines():
+        stripped = line.strip().rstrip("\\").strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        head, *hashes = re.split(r"\s+(?=--hash=)", stripped)
+        if not line[0].isspace():
+            requirement, _, marker = head.partition(";")
+            match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+            if match is None:
+                raise ProvisioningError(f"Unsupported requirements lock line: {line!r}")
+            entries.append(
+                (
+                    applications.canonical_name(match[0]),
+                    requirement.strip(),
+                    marker.strip() or None,
+                    set(hashes),
+                )
+            )
+        elif head.startswith("--hash=") and entries:
+            entries[-1][3].update((head, *hashes))
+        else:
+            raise ProvisioningError(f"Unsupported requirements lock line: {line!r}")
+    return [
+        _LockEntry(name, requirement, marker, frozenset(hashes))
+        for name, requirement, marker, hashes in entries
+    ]
+
+
+def _marker_environment(python: str | None = None) -> dict[str, str]:
+    """Marker values for this host, optionally for another Python version."""
+    environment = {key: str(value) for key, value in default_environment().items()}
+    if python is not None:
+        environment["python_full_version"] = python
+        environment["python_version"] = ".".join(python.split(".")[:2])
+    return environment
+
+
+def _resolve_lock(
+    lock: bytes, environment: Mapping[str, str]
+) -> dict[str, tuple[str, frozenset[str]]]:
+    """Select the requirements of a lock that apply to one target interpreter."""
+    selected: dict[str, tuple[str, frozenset[str]]] = {}
+    for entry in _lock_entries(lock):
+        if entry.marker and not Marker(entry.marker).evaluate(dict(environment)):
+            continue
+        if entry.name in selected:
+            raise ProvisioningError(
+                f"Requirements lock selects {entry.name!r} more than once for this "
+                "interpreter."
+            )
+        selected[entry.name] = (entry.requirement, entry.hashes)
+    return selected
+
+
+def _merge_locks(
+    resolved: Sequence[Mapping[str, tuple[str, frozenset[str]]]],
+) -> bytes:
+    merged: dict[str, tuple[str, frozenset[str]]] = {}
+    for lock in resolved:
+        for name, (requirement, hashes) in lock.items():
+            previous = merged.get(name)
+            merged[name] = (
+                requirement,
+                hashes | (previous[1] if previous else frozenset()),
+            )
+    return "".join(
+        requirement
+        + "".join(f" \\\n    {item}" for item in sorted(hashes))
+        + "\n"
+        for _, (requirement, hashes) in sorted(merged.items())
+    ).encode("utf-8")
+
+
+def _minimal_partition(
+    count: int, compatible: Callable[[int, int], bool]
+) -> list[list[int]]:
+    """Partition items into the fewest mutually compatible groups, in item order."""
+    groups: list[list[int]] = []
+
+    def assign(item: int, limit: int) -> bool:
+        if item == count:
+            return True
+        for group in groups:
+            if all(compatible(item, other) for other in group):
+                group.append(item)
+                if assign(item + 1, limit):
+                    return True
+                group.pop()
+        if len(groups) < limit:
+            groups.append([item])
+            if assign(item + 1, limit):
+                return True
+            groups.pop()
+        return False
+
+    for limit in range(1, count + 1):
+        if assign(0, limit):
+            return groups
+    return groups
+
+
+def _current_interpreter() -> Path:
+    if getattr(sys, "frozen", False):
+        raise ProvisioningError(
+            "--use-current needs a Python installation of the application, not a "
+            "standalone executable."
+        )
+    conda = os.environ.get("CONDA_PREFIX") or ""
+    in_conda = bool(conda) and Path(conda).resolve() == Path(sys.prefix).resolve()
+    if sys.prefix == sys.base_prefix and not in_conda:
+        raise ProvisioningError(
+            "--use-current installs packages into the active environment; activate a "
+            "virtual or conda environment first, rather than modifying the base "
+            f"interpreter at {sys.prefix}."
+        )
+    return Path(sys.executable)
+
+
+def _python_versions(plan: ProvisionPlan) -> list[str]:
+    versions = plan.implementation.get("python_versions")
+    if versions is None:
+        return [".".join(str(plan.implementation.get("python", "")).split(".")[:2])]
+    return list(versions)
+
+
+def _share_installations(
+    plans: Sequence[ProvisionPlan],
+    managed: Path,
+    *,
+    use_current: bool,
+    allow_multiple: bool,
+) -> list[ProvisionPlan]:
+    """Bind compatible Python environments to shared installations.
+
+    Plans with the same installation policy whose locks select the same version of
+    every shared package for the target interpreter are grouped into the fewest
+    installations. With ``use_current``, the largest group supported by the active
+    interpreter is installed into the active environment.
+    """
+
+    def policy(index: int, with_python: bool) -> str:
+        plan = plans[index]
+        value = {
+            key: item
+            for key, item in plan.identity.items()
+            if key not in {"lock", "definition"}
+        }
+        value["setup"] = plan.implementation.get("setup", [])
+        if with_python:
+            value["python"] = plan.implementation.get("python")
+        return json.dumps(value, sort_keys=True)
+
+    def partition(
+        indices: Sequence[int],
+        with_python: bool,
+        target: Callable[[int], Mapping[str, str]],
+    ) -> list[list[int]]:
+        buckets: dict[str, list[int]] = {}
+        for index in indices:
+            buckets.setdefault(policy(index, with_python), []).append(index)
+        groups = []
+        for members in buckets.values():
+            environment = target(members[0])
+            resolved = [
+                _resolve_lock(plans[index].requirements or b"", environment)
+                for index in members
+            ]
+
+            def compatible(a: int, b: int) -> bool:
+                return all(
+                    resolved[a][name][0] == resolved[b][name][0]
+                    for name in resolved[a].keys() & resolved[b].keys()
+                )
+
+            for group in _minimal_partition(len(members), compatible):
+                groups.append(sorted(members[item] for item in group))
+        return sorted(groups, key=lambda group: group[0])
+
+    def names(group: Sequence[int]) -> str:
+        return ", ".join(plans[index].name for index in group)
+
+    remaining = list(range(len(plans)))
+    current_group: list[int] | None = None
+    interpreter = None
+    current_environment = _marker_environment()
+    if use_current:
+        interpreter = _current_interpreter()
+        version = f"{sys.version_info.major}.{sys.version_info.minor}"
+        supported = [i for i in remaining if version in _python_versions(plans[i])]
+        unsupported = [i for i in remaining if i not in supported]
+        if not supported or (unsupported and not allow_multiple):
+            raise ProvisioningError(
+                f"The active Python {version} is not supported by the locks of: "
+                + ", ".join(
+                    f"{plans[i].name} ({', '.join(_python_versions(plans[i]))})"
+                    for i in unsupported
+                )
+                + ". Activate an environment with a supported Python version"
+                + ("." if not supported else ", or use --all-python.")
+            )
+        candidates = partition(supported, False, lambda _: current_environment)
+        current_group = max(candidates, key=len)
+        remaining = [i for i in remaining if i not in current_group]
+    groups = partition(
+        remaining,
+        True,
+        lambda index: _marker_environment(
+            str(plans[index].implementation.get("python"))
+        ),
+    )
+    if not allow_multiple and len(groups) > (0 if use_current else 1):
+        conflicting = ([current_group] if current_group else []) + groups
+        raise ProvisioningError(
+            "These environments cannot share one Python installation because their "
+            "locks conflict: "
+            + "; ".join(f"[{names(group)}]" for group in conflicting)
+            + ". Provision them separately, or use --all-python to provision the "
+            "fewest installations needed."
+        )
+    result: list[ProvisionPlan | None] = [None] * len(plans)
+    for group in ([current_group] if current_group else []) + groups:
+        members = [plans[index] for index in group]
+        current = group is current_group
+        if not current and len({plan.fingerprint for plan in members}) == 1:
+            for index, plan in zip(group, members):
+                result[index] = replace(plan, shared_by=tuple(p.name for p in members))
+            continue
+        first = members[0]
+        python = (
+            platform.python_version()
+            if current
+            else str(first.implementation.get("python"))
+        )
+        locks = list(dict.fromkeys(plan.requirements or b"" for plan in members))
+        lock = (
+            locks[0]
+            if len(locks) == 1
+            else _merge_locks(
+                [
+                    _resolve_lock(
+                        item,
+                        current_environment if current else _marker_environment(python),
+                    )
+                    for item in locks
+                ]
+            )
+        )
+        identity = {
+            **{
+                key: value
+                for key, value in first.identity.items()
+                if key not in {"lock", "definition"}
+                and not (current and key == "application_packages")
+            },
+            "definition": {
+                "python": python,
+                "setup": first.implementation.get("setup", []),
+            },
+            "lock": hashlib.sha256(lock).hexdigest(),
+            "current_environment": str(interpreter) if current else None,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(identity, sort_keys=True).encode()
+        ).hexdigest()[:20]
+        for index, plan in zip(group, members):
+            assert plan.provider is not None
+            if current:
+                if not isinstance(plan.provider, UVProvisioner):
+                    raise ProvisioningError(
+                        f"The {plan.method!r} implementation of {plan.name!r} cannot "
+                        "install into the active environment."
+                    )
+                plan.provider.interpreter = interpreter
+            result[index] = replace(
+                plan,
+                fingerprint=fingerprint,
+                prefix=(
+                    Path(sys.prefix)
+                    if current
+                    else plan.provider.installation_prefix(managed, fingerprint)
+                ),
+                requirements=lock,
+                application_packages=() if current else plan.application_packages,
+                identity=identity,
+                current_environment=current,
+                shared_by=tuple(p.name for p in members),
+            )
+    return [plan for plan in result if plan is not None]
 
 
 def _record_resolution(
@@ -317,6 +679,8 @@ def _record_resolution(
             "fingerprint": plan.fingerprint,
             "method": plan.method,
             "prefix": str(plan.prefix) if plan.prefix else None,
+            **({"current_environment": True} if plan.current_environment else {}),
+            **({"shared_by": list(plan.shared_by)} if len(plan.shared_by) > 1 else {}),
             "platform": [platform.system(), platform.machine()],
             "tool_version": plan.provider.tool_version if plan.provider else None,
             "implementation": plan.provider.identity() if plan.provider else None,
@@ -386,7 +750,11 @@ def apply_plan(
             f"Environment {plan.name!r} already has a different definition; use --replace."
         )
     assert plan.record_root is not None
-    lock_name = plan.prefix.name if plan.prefix else f"{plan.method}-{plan.fingerprint}"
+    lock_name = (
+        plan.prefix.name
+        if plan.prefix and not plan.current_environment
+        else f"{plan.method}-{plan.fingerprint}"
+    )
     with exclusive_lock(plan.record_root / "locks" / f"{lock_name}.lock"):
         installed = provider.install(
             plan, environment, reuse_definition=same, uv_executable=uv_executable

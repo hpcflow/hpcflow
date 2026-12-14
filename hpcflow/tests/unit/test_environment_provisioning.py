@@ -4,6 +4,7 @@ import hashlib
 from io import BytesIO
 import json
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -1108,3 +1109,177 @@ def test_unknown_uv_base_installation_is_rejected(catalogue_package):
     provider = uv.UVProvisioner(hf, "test", {}, {"base_installation": "missing"})
     with pytest.raises(ValueError, match="No built-in UV installation"):
         provider.prepare("site.yaml", {})
+
+
+@pytest.fixture
+def python_suite(tmp_path):
+    current = f"{sys.version_info.major}.{sys.version_info.minor}"
+    locks = {
+        "base.txt": "numpy==1.0 \\\n    --hash=sha256:aa\npandas==2.0 --hash=sha256:p2\n",
+        "plot.txt": "numpy==1.0 \\\n    --hash=sha256:bb\nplot==1.0 --hash=sha256:pl\n",
+        "new.txt": "numpy==1.0 --hash=sha256:aa\npandas==3.0 --hash=sha256:p3\n",
+        "old.txt": "pandas==1.0 --hash=sha256:p1\n",
+    }
+    for name, content in locks.items():
+        (tmp_path / name).write_text(content, encoding="utf-8")
+
+    def uv_env(lock, python="3.12", versions=(current, "3.12")):
+        return {
+            "implementations": {
+                "uv": {
+                    "python": python,
+                    "python_versions": sorted(set(versions)),
+                    "requirements": lock,
+                }
+            }
+        }
+
+    data = {
+        "schema_version": 1,
+        "environments": {
+            "base_env": uv_env("base.txt"),
+            "plot_env": uv_env("plot.txt"),
+            "new_env": uv_env("new.txt"),
+            "old_env": uv_env("old.txt", "3.11", ["3.11"]),
+            "native_env": {
+                "implementations": {"import": {"source": "recipes.yaml"}}
+            },
+        },
+    }
+    path = tmp_path / "suite.yaml"
+    write_YAML_file(data, path)
+    return path
+
+
+def test_lock_resolution_follows_python_markers():
+    lock = (
+        b"pandas==3.0 ; python_full_version < '3.13' \\\n    --hash=sha256:p3\n"
+        b"pandas==2.0 ; python_full_version >= '3.13' \\\n    --hash=sha256:p2\n"
+        b"    # via demo\n"
+        b"pytz==1.0 ; python_full_version >= '3.13' --hash=sha256:tz\n"
+    )
+    assert provision._resolve_lock(lock, provision._marker_environment("3.12.1")) == {
+        "pandas": ("pandas==3.0", frozenset({"--hash=sha256:p3"}))
+    }
+    resolved = provision._resolve_lock(lock, provision._marker_environment("3.13.0"))
+    assert {name: item[0] for name, item in resolved.items()} == {
+        "pandas": "pandas==2.0",
+        "pytz": "pytz==1.0",
+    }
+
+
+def test_minimal_partition_finds_fewest_groups():
+    # Greedy first-fit would need three groups for this order.
+    conflicts = {(0, 1), (2, 3), (0, 3)}
+    groups = provision._minimal_partition(
+        4, lambda a, b: (min(a, b), max(a, b)) not in conflicts
+    )
+    assert len(groups) == 2
+
+
+def test_uv_subclasses_must_opt_in_to_python_only():
+    class Native(uv.UVProvisioner):
+        pass
+
+    class Python(uv.UVProvisioner):
+        python_only = True
+
+    assert uv.UVProvisioner.python_only and Python.python_only
+    assert not Native.python_only
+
+
+def test_all_python_uses_fewest_managed_installations(python_suite, tmp_path):
+    plans = {
+        plan.name: plan
+        for plan in provision.plan_environments(
+            hf, python_suite, python_only=True, root=tmp_path / "managed"
+        )
+    }
+    assert set(plans) == {"base_env", "plot_env", "new_env", "old_env"}
+    base, plot = plans["base_env"], plans["plot_env"]
+    assert base.fingerprint == plot.fingerprint and base.prefix == plot.prefix
+    assert base.shared_by == ("base_env", "plot_env")
+    assert base.requirements == (
+        b"numpy==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n"
+        b"pandas==2.0 \\\n    --hash=sha256:p2\n"
+        b"plot==1.0 \\\n    --hash=sha256:pl\n"
+    )
+    assert plans["new_env"].fingerprint != base.fingerprint
+    assert plans["old_env"].fingerprint not in {
+        base.fingerprint,
+        plans["new_env"].fingerprint,
+    }
+    assert not any(plan.current_environment for plan in plans.values())
+
+
+def test_conflicting_named_environments_suggest_all_python(python_suite):
+    with pytest.raises(provision.ProvisioningError, match="--all-python"):
+        provision.plan_environments(
+            hf, python_suite, names=["base_env", "new_env"], use_current=True
+        )
+
+
+def test_use_current_installs_largest_compatible_group(
+    python_suite, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(sys, "base_prefix", "base-interpreter")
+    plans = {
+        plan.name: plan
+        for plan in provision.plan_environments(
+            hf,
+            python_suite,
+            python_only=True,
+            use_current=True,
+            root=tmp_path / "managed",
+        )
+    }
+    current = [name for name, plan in plans.items() if plan.current_environment]
+    assert current == ["base_env", "plot_env"]
+    for name in current:
+        assert plans[name].prefix == Path(sys.prefix)
+        assert plans[name].application_packages == ()
+        assert plans[name].provider.interpreter == Path(sys.executable)
+    assert plans["new_env"].prefix.is_relative_to(tmp_path / "managed")
+    assert plans["old_env"].prefix.is_relative_to(tmp_path / "managed")
+    with pytest.raises(provision.ProvisioningError, match="not supported"):
+        provision.plan_environments(
+            hf, python_suite, names=["base_env", "old_env"], use_current=True
+        )
+
+
+def test_use_current_refuses_base_interpreter(python_suite, monkeypatch):
+    monkeypatch.setattr(sys, "base_prefix", sys.prefix)
+    monkeypatch.delenv("CONDA_PREFIX", raising=False)
+    with pytest.raises(provision.ProvisioningError, match="base interpreter"):
+        provision.plan_environments(
+            hf, python_suite, names=["base_env"], use_current=True
+        )
+
+
+def test_use_current_installs_lock_without_new_environment(
+    python_suite, tmp_path, installation, monkeypatch
+):
+    monkeypatch.setattr(sys, "base_prefix", "base-interpreter")
+    installer, _ = installation
+    hf.provision_environments(
+        python_suite, names=["base_env"], use_current=True, root=tmp_path / "managed"
+    )
+    commands = [call.args[0] for call in installer.call_args_list]
+    assert not any("venv" in command for command in commands)
+    install = next(command for command in commands if "install" in command)
+    assert install[install.index("--python") + 1] == sys.executable
+    assert "--require-hashes" in install
+    assert not any(str(item).endswith(".whl") for item in install)
+
+
+@pytest.mark.parametrize(
+    "arguments,message",
+    [
+        (["--all-python", "--name", "base_env"], "not more than one"),
+        (["--all", "--all-python"], "only one of"),
+        (["--use-current"], "use the current"),
+    ],
+)
+def test_cli_all_python_and_use_current_validation(arguments, message):
+    result = CliRunner().invoke(_make_env_CLI(hf)[0], ["provision", *arguments])
+    assert result.exit_code == 2 and message in result.output, result.output

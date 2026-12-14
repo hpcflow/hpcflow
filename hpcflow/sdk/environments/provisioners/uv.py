@@ -156,15 +156,30 @@ class UVProvisioner(EnvironmentProvisioner):
 
     method = "uv"
     supports_editables = True
+    python_only = True
     tool_version = UV_VERSION
+    #: An existing interpreter to install into instead of a managed prefix.
+    interpreter: Path | None = None
     settings = EnvironmentProvisioner.settings | {
         "python",
+        "python_versions",
         "requirements",
         "check_imports",
         "verify_application",
         "base_installation",
         "executables",
     }
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        # Subclasses usually install more than a Python stack, so they must opt in.
+        if "python_only" not in vars(cls):
+            cls.python_only = False
+
+    def python_path(self, prefix: Path) -> Path:
+        if self.interpreter is not None:
+            return self.interpreter
+        return prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
     @property
     def verify_application(self) -> bool:
@@ -175,7 +190,13 @@ class UVProvisioner(EnvironmentProvisioner):
             key: value
             for key, value in self.definition.items()
             if key
-            not in {"requirements", "check_imports", "verify_application", "platforms"}
+            not in {
+                "requirements",
+                "check_imports",
+                "verify_application",
+                "platforms",
+                "python_versions",
+            }
         }
 
     def prepare(self, source: str, variables: Mapping[str, str]) -> bytes:
@@ -230,6 +251,20 @@ class UVProvisioner(EnvironmentProvisioner):
         for key in ("python", "requirements"):
             if not isinstance(self.definition.get(key), str) or not self.definition[key]:
                 raise ValueError(f"UV {key} must be a nonempty string.")
+        versions = self.definition.get("python_versions")
+        if versions is not None and (
+            not isinstance(versions, list)
+            or not versions
+            or any(
+                not isinstance(item, str) or not re.fullmatch(r"\d+\.\d+", item)
+                for item in versions
+            )
+            or ".".join(self.definition["python"].split(".")[:2]) not in versions
+        ):
+            raise ValueError(
+                "UV python_versions must list the 'major.minor' Python versions the "
+                "lock supports, including the version of 'python'."
+            )
         modules = self.definition.get("check_imports", [])
         if not isinstance(modules, list) or any(
             not isinstance(item, str)
@@ -302,7 +337,7 @@ class UVProvisioner(EnvironmentProvisioner):
         shell = self.app.config.default_shell
         if shell not in ("bash", "powershell"):
             raise ProvisioningError("UV provisioning supports Bash or PowerShell.")
-        python = prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = self.python_path(prefix)
         command = (
             shlex.quote(str(python))
             if shell == "bash"
@@ -332,7 +367,7 @@ class UVProvisioner(EnvironmentProvisioner):
         if not plan.editable_sources:
             return
         assert plan.prefix is not None
-        python = plan.prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = self.python_path(plan.prefix)
         command = [
             str(uv),
             "--no-config",
@@ -348,7 +383,7 @@ class UVProvisioner(EnvironmentProvisioner):
 
     def _check_dependencies(self, plan: ProvisionPlan, uv: Path, managed: Path) -> None:
         assert plan.prefix is not None
-        python = plan.prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = self.python_path(plan.prefix)
         self.run(
             [str(uv), "--no-config", "pip", "check", "--python", str(python)], managed
         )
@@ -364,9 +399,7 @@ class UVProvisioner(EnvironmentProvisioner):
             paths.append(str(path))
             records.append(record)
         if paths:
-            python = plan.prefix / (
-                "Scripts/python.exe" if os.name == "nt" else "bin/python"
-            )
+            python = self.python_path(plan.prefix)
             self.run(
                 [
                     str(uv),
@@ -382,6 +415,51 @@ class UVProvisioner(EnvironmentProvisioner):
             )
         return records
 
+    def _install_current(
+        self,
+        plan: ProvisionPlan,
+        environment: Environment,
+        uv_executable: str | Path | None,
+    ) -> InstallResult:
+        """Install the lock into the active environment without removing packages.
+
+        The running application is already installed there, so application wheels
+        are not installed; verification confirms the interpreter imports it.
+        """
+        assert plan.requirements is not None and plan.record_root is not None
+        managed = plan.record_root
+        python = self.python_path(managed)
+        uv = self.get_uv(managed, uv_executable)
+        managed.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            dir=managed, prefix="requirements-"
+        ) as directory:
+            lock = Path(directory) / "requirements.txt"
+            lock.write_bytes(plan.requirements)
+            self.run(
+                [
+                    str(uv),
+                    "--no-config",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(python),
+                    "--require-hashes",
+                    "--requirements",
+                    str(lock),
+                ],
+                managed,
+            )
+        self._check_dependencies(plan, uv, managed)
+        verification = check_python_environment(
+            self.app,
+            name=plan.name,
+            environment=environment,
+            modules=plan.implementation.get("check_imports", []),
+            require_application=plan.implementation.get("verify_application", True),
+        )
+        return InstallResult("installed-current", True, verification, [])
+
     def install(
         self,
         plan: ProvisionPlan,
@@ -392,6 +470,8 @@ class UVProvisioner(EnvironmentProvisioner):
     ) -> InstallResult:
         if plan.prefix is None or plan.requirements is None:
             raise ProvisioningError("Incomplete UV plan.")
+        if self.interpreter is not None:
+            return self._install_current(plan, environment, uv_executable)
         prefix = plan.prefix
         managed = prefix.parent.parent
         marker = prefix / ".hpcflow-provisioning.json"

@@ -29,7 +29,12 @@ Gmsh 4.15.2 and MOOSE processing via PyVista 0.49.3 have dedicated UV exports.
 The latter uses `pyvista_version`, independently of the native solver version.
 The suite also selects DAMASK parser 3.1.0, Formable 0.1.22 and DefDAP 1.3.1.
 
-`env_configure_python_all` and `env setup python-all` now provide migration errors.
+`env_configure_python_all` and `env setup python-all` now provide migration errors
+pointing to `matflow env provision --all-python`, which provisions every UV
+environment using the fewest installations whose locks agree. Add `--use-current`
+to install the locked dependencies into the active virtual/conda environment
+(its Python version must be listed in each installation's `python_versions`);
+conflicting groups are then provisioned as managed installations.
 Only the native MOOSE/Proteus configurator remains active. Eight dependency locks
 are maintained by the same export tool. New Windows provisioning/native checks
 and Linux x64/glibc 2.28 wheel-only resolution passed. Opt-in native tests live in

@@ -13,13 +13,9 @@ if TYPE_CHECKING:
     from hpcflow.sdk.app import BaseApp
 
 
-def create_implementation(
-    app: BaseApp,
-    method: str,
-    name: str,
-    specifiers: Mapping[str, str],
-    definition: Mapping[str, Any],
-) -> EnvironmentProvisioner:
+def implementation_class(
+    app: BaseApp, method: str, definition: Mapping[str, Any]
+) -> type[EnvironmentProvisioner]:
     registry: dict[str, type[EnvironmentProvisioner]] = {
         "uv": UVProvisioner,
         "docker": DockerProvisioner,
@@ -42,4 +38,16 @@ def create_implementation(
         )
     if getattr(implementation_class, "method", None) != method:
         raise ValueError(f"Implementation {key!r} does not implement method {method!r}.")
-    return implementation_class(app, name, specifiers, definition)
+    return implementation_class
+
+
+def create_implementation(
+    app: BaseApp,
+    method: str,
+    name: str,
+    specifiers: Mapping[str, str],
+    definition: Mapping[str, Any],
+) -> EnvironmentProvisioner:
+    return implementation_class(app, method, definition)(
+        app, name, specifiers, definition
+    )

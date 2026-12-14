@@ -3381,7 +3381,6 @@ files = [
     {file = "packaging-26.3-py3-none-any.whl", hash = "sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c"},
     {file = "packaging-26.3.tar.gz", hash = "sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79"},
 ]
-markers = {main = "extra == \"test\""}
 
 [[package]]
 name = "papermill"
@@ -6560,4 +6559,4 @@ test = ["pytest"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "c15bcf170df352a226fc2468fbee6ec31244160e8a17d311305c6f3ed0c2eead"
+content-hash = "a02bd00d6885f2aa58c7df34dace17d7de7fda6711a115ca210a7f41a376e997"

@@ -2412,6 +2412,25 @@ def _make_env_CLI(app: BaseApp):
         help="Provision every environment selected by the source.",
     )
     @click.option(
+        "--all-python",
+        is_flag=True,
+        help=(
+            "Provision every pure-Python environment selected by the source, sharing "
+            "installations between environments with compatible locks so that the "
+            "fewest installations are created."
+        ),
+    )
+    @click.option(
+        "--use-current",
+        is_flag=True,
+        help=(
+            "Install the locked dependencies into the active virtual or conda "
+            "environment and use it for the selected Python environments. With "
+            "--all-python, environments whose locks conflict with it are provisioned "
+            "in managed environments."
+        ),
+    )
+    @click.option(
         "--show",
         "show_choices",
         is_flag=True,
@@ -2455,6 +2474,8 @@ def _make_env_CLI(app: BaseApp):
     def provision(
         environment_names,
         all_envs,
+        all_python,
+        use_current,
         show_choices,
         show_info,
         source,
@@ -2478,10 +2499,19 @@ def _make_env_CLI(app: BaseApp):
         from hpcflow.sdk.environments import ProvisioningError
 
         names = tuple(dict.fromkeys((*environment_names, *names)))
-        if sum((all_envs, show_choices, show_info)) > 1:
-            raise click.UsageError("Choose only one of --all, --show or --info.")
-        if all_envs and names:
-            raise click.UsageError("Choose environment names or --all, not both.")
+        if sum((all_envs, all_python, show_choices, show_info)) > 1:
+            raise click.UsageError(
+                "Choose only one of --all, --all-python, --show or --info."
+            )
+        if (all_envs or all_python) and names:
+            raise click.UsageError(
+                "Choose environment names, --all or --all-python, not more than one."
+            )
+        if use_current and (editable or wheels):
+            raise click.UsageError(
+                "--use-current uses the installed application; it cannot be combined "
+                "with --editable or --wheel."
+            )
         if show_info and (names or variables):
             raise click.UsageError(
                 "--info describes storage; it does not select environments or variables."
@@ -2494,6 +2524,7 @@ def _make_env_CLI(app: BaseApp):
             or replace
             or editable
             or wheels
+            or use_current
         ):
             raise click.UsageError(
                 "--show and --info cannot be combined with provisioning options."
@@ -2502,10 +2533,16 @@ def _make_env_CLI(app: BaseApp):
             raise click.BadParameter("--specifier requires exactly one environment name.")
         if len(dict(specifiers)) != len(specifiers):
             raise click.BadParameter("Each --specifier key may only be specified once.")
-        if not names and not (all_envs or show_choices or show_info):
+        if not names and not (all_envs or all_python or show_choices or show_info):
             if specifiers or dry_run or replace or editable or wheels or method:
                 raise click.UsageError(
-                    "Choose environment names or --all; use --show to list choices."
+                    "Choose environment names, --all or --all-python; use --show to "
+                    "list choices."
+                )
+            if use_current:
+                raise click.UsageError(
+                    "Choose environment names or --all-python to use the current "
+                    "environment."
                 )
             click.echo(click.get_current_context().get_help())
             return
@@ -2560,6 +2597,8 @@ def _make_env_CLI(app: BaseApp):
                 uv_executable=uv_executable,
                 root=root,
                 replace=replace,
+                python_only=all_python,
+                use_current=use_current,
             )
         except (
             ProvisioningError,

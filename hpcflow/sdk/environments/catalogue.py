@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib.resources import files
 import os
 import platform
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 import fsspec  # type: ignore
 
@@ -119,7 +119,13 @@ def select_definitions(
     names: Sequence[str],
     requirements: Mapping[str, Mapping[str, str]],
     variables: Mapping[str, str],
+    include: Callable[[str, Mapping[str, Any]], bool] | None = None,
 ) -> list[tuple[str, dict[str, Any], str, str | None]]:
+    """Select one definition per environment.
+
+    ``include`` filters merged definitions before their variables are substituted,
+    so excluded environments do not require their variables.
+    """
     document, source, selections = _load_catalogue(app, source, variables)
     environments = mapping(document.get("environments"), "environments")
     installations = mapping(document.get("installations", {}), "installations")
@@ -189,6 +195,8 @@ def select_definitions(
         definition.update(
             {key: value for key, value in selection.items() if key != "specifiers"}
         )
+        if include is not None and not include(name, definition):
+            continue
         result.append(
             (
                 name,
