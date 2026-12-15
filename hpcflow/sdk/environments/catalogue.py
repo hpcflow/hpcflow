@@ -311,9 +311,13 @@ def describe_catalogue(
 def provisioning_info(
     app: BaseApp, root: str | os.PathLike[str] | None = None
 ) -> dict[str, Any]:
-    """Describe storage locations without creating directories or bootstrapping UV."""
+    """Describe storage locations without creating directories or bootstrapping tools."""
     from pathlib import Path
     from .provisioners.uv import UV_VERSION, target_platform
+    from .provisioners.micromamba import (
+        MICROMAMBA_VERSION,
+        target_platform as micromamba_platform,
+    )
 
     managed = (
         Path(root).expanduser().resolve()
@@ -324,12 +328,23 @@ def provisioning_info(
     return {
         "provisioning_root": str(managed),
         "python_environments": str(managed / "envs" / "uv-<fingerprint>"),
+        "conda_environments": str(managed / "envs" / "micromamba-<fingerprint>"),
         "managed_sifs": str(managed / "envs" / "<engine>-<fingerprint>" / "image.sif"),
         "uv_version": UV_VERSION,
         "uv_executable": str(
             managed / "tools" / "uv" / UV_VERSION / target_platform() / executable
         ),
         "uv_cache": str(managed / "cache"),
+        "micromamba_version": MICROMAMBA_VERSION,
+        "micromamba_executable": str(
+            managed
+            / "tools"
+            / "micromamba"
+            / MICROMAMBA_VERSION
+            / micromamba_platform()
+            / ("micromamba.exe" if os.name == "nt" else "micromamba")
+        ),
+        "micromamba_cache": str(managed / "micromamba"),
         "managed_python": str(managed / "python"),
         "resolution_records": str(managed / "resolutions"),
         "configuration_directory": str(app.config.config_directory),

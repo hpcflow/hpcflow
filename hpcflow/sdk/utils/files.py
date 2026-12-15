@@ -11,7 +11,9 @@ import zipfile
 import tempfile
 import subprocess
 import json
-from typing import TYPE_CHECKING
+import stat
+import sys
+from typing import TYPE_CHECKING, Any
 
 from ..core.utils import write_YAML_file
 
@@ -27,6 +29,44 @@ def copy_file_or_dir(src: Path, dst: Path):
 def delete_file_or_dir(path: Path):
     """Delete the specified file or directory."""
     shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def _clear_readonly_and_retry(func: Callable[[str], Any], path: str, exc: Any) -> None:
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD | os.stat(path).st_mode)
+    except OSError:
+        pass
+    func(path)
+
+
+def _rmtree_clearing_readonly(path: str | Path) -> None:
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_readonly_and_retry)
+    else:
+        shutil.rmtree(path, onerror=_clear_readonly_and_retry)
+
+
+def remove_tree(path: str | Path) -> None:
+    """Remove a directory tree, including read-only files that plain `shutil.rmtree`
+    cannot delete on Windows.
+
+    Julia's package manager, for example, marks package sources read-only and, on
+    Windows, also replaces their ACLs with explicit entries that omit delete
+    permission. If removal fails on Windows, the tree's ACLs are therefore reset to
+    inherited permissions (which the owner may always do) and removal is retried.
+    """
+    try:
+        _rmtree_clearing_readonly(path)
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        subprocess.run(
+            ["icacls", str(path), "/reset", "/T", "/C", "/Q"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        _rmtree_clearing_readonly(path)
 
 
 def overwrite_YAML_file(

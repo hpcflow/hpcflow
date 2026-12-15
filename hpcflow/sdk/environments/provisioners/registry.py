@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Mapping
 from .base import EnvironmentProvisioner
 from .uv import UVProvisioner
+from .micromamba import MicromambaProvisioner
 from .docker import DockerProvisioner
 from .apptainer import ApptainerProvisioner, SingularityProvisioner
 from .imported import ImportProvisioner
@@ -18,6 +19,7 @@ def implementation_class(
 ) -> type[EnvironmentProvisioner]:
     registry: dict[str, type[EnvironmentProvisioner]] = {
         "uv": UVProvisioner,
+        "micromamba": MicromambaProvisioner,
         "docker": DockerProvisioner,
         "apptainer": ApptainerProvisioner,
         "singularity": SingularityProvisioner,

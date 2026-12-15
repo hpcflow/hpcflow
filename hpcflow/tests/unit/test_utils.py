@@ -30,6 +30,40 @@ from hpcflow.sdk.core.utils import (
     substitute_string_vars,
     swap_nested_dict_keys,
 )
+from hpcflow.sdk.utils.files import remove_tree
+
+
+def test_remove_tree_removes_read_only_files(tmp_path: Path):
+    tree = tmp_path / "tree"
+    (tree / "sub").mkdir(parents=True)
+    read_only = tree / "sub" / "file.txt"
+    read_only.write_text("x")
+    read_only.chmod(0o444)
+    remove_tree(tree)
+    assert not tree.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACLs")
+def test_remove_tree_resets_restrictive_windows_acls(tmp_path: Path):
+    import getpass
+    import subprocess
+
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    restricted = tree / "file.txt"
+    restricted.write_text("x")
+    user = getpass.getuser()
+    # mimic Julia's Pkg: an explicit read-only file ACL without delete permission,
+    # inside a directory granting Modify, which lacks delete-child permission
+    for path, perms in ((tree, "(OI)(CI)M"), (restricted, "(R,WA)")):
+        subprocess.run(
+            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:{perms}"],
+            check=True,
+            capture_output=True,
+        )
+    restricted.chmod(0o444)
+    remove_tree(tree)
+    assert not tree.exists()
 
 
 def test_get_nested_indices_expected_values_size_2_nest_levels_2():

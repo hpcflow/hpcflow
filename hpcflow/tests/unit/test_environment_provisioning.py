@@ -20,6 +20,7 @@ from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
 from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
 from hpcflow.sdk.environments.provisioners import uv
+from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 
 
@@ -204,8 +205,66 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
 
 
+def test_method_specifier_keeps_provisioned_methods_side_by_side(
+    manifest, installation, tmp_path
+):
+    name = "provision_test_env"
+    data = read_YAML_file(manifest)
+    del data["environments"][name]["specifiers"]
+    write_YAML_file(data, manifest)
+    recipes = read_YAML_file(tmp_path / "recipes.yaml")
+    del recipes[0]["specifiers"]
+    write_YAML_file(recipes, tmp_path / "recipes.yaml")
+    root = tmp_path / "managed"
+    options = {"names": [name], "root": root}
+    untagged = hf.provision_environments(manifest, **options)[0]
+    assert untagged["specifiers"] == {}
+
+    cli, _ = _make_env_CLI(hf)
+    args = [
+        "provision",
+        name,
+        "--source",
+        str(manifest),
+        "--root",
+        str(root),
+        "--with-method-specifier",
+        "--json",
+    ]
+    runner = CliRunner()
+    dry_run = runner.invoke(cli, [*args, "--dry-run"])
+    assert dry_run.exit_code == 0, dry_run.output
+    planned = json.loads(dry_run.stdout)[0]
+    assert planned["specifiers"] == {"method": "uv"}
+    assert planned["fingerprint"] == untagged["fingerprint"]
+
+    for method in ("uv", "import"):
+        result = runner.invoke(cli, [*args, "--method", method])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)[0]["specifiers"] == {"method": method}
+        assert hf.envs.get(name=name, method=method).specifiers == {"method": method}
+
+    with pytest.raises(ObjectListMultipleMatchError):
+        hf.envs.get(name=name)
+
+    # Reapplying an untagged definition must replace only the exact registration.
+    hf.provision_environments(manifest, **options)
+    assert sorted(
+        env.specifiers.get("method", "") for env in hf.envs.get_all(name=name)
+    ) == ["", "import", "uv"]
+
+
+def test_method_specifier_cannot_override_catalogue_value(manifest):
+    data = read_YAML_file(manifest)
+    data["environments"]["provision_test_env"]["specifiers"]["method"] = "custom"
+    write_YAML_file(data, manifest)
+    with pytest.raises(provision.ProvisioningError, match="already declares method="):
+        hf.provision_environments(manifest, with_method_specifier=True, dry_run=True)
+
+
+@pytest.mark.parametrize("with_method_specifier", [False, True])
 def test_environment_status_reports_stale_versions_and_refresh_command(
-    manifest, tmp_path, installation
+    manifest, tmp_path, installation, with_method_specifier
 ):
     from hpcflow import __version__ as engine_version
     from hpcflow.sdk.environment_checks import PythonEnvironmentCheck
@@ -231,15 +290,20 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
         },
         selection,
     )
-    hf.provision_environments(selection, root=tmp_path / "managed")
+    hf.provision_environments(
+        selection,
+        root=tmp_path / "managed",
+        with_method_specifier=with_method_specifier,
+    )
     environment = hf.envs.get(name="provision_test_env", site="test")
     current = provision.environment_status(hf)
     assert current[0]["status"] == "current"
     cli, _ = _make_env_CLI(hf)
     result = CliRunner().invoke(cli, ["status"])
     assert result.exit_code == 0, result.output
+    specifiers = "method=uv, site=test" if with_method_specifier else "site=test"
     assert result.output.startswith(
-        f"current: provision_test_env [site=test] (hpcflow {hf.version}; "
+        f"current: provision_test_env [{specifiers}] (hpcflow {hf.version}; "
         f"hpcflow {engine_version})"
     )
 
@@ -251,6 +315,8 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     assert all(
         value in stale["reprovision_command"] for value in ("--specifier", "site", "test")
     )
+    command = stale["reprovision_command"]
+    assert ("'--method' 'uv' '--with-method-specifier'" in command) == with_method_specifier
     result = CliRunner().invoke(cli, ["status"])
     assert f"(hpcflow 0.0.0 -> {hf.version};" in result.output
     result = CliRunner().invoke(cli, ["status", "--json"])
@@ -673,6 +739,505 @@ def test_uv_rejects_wrong_version(tmp_path, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="Expected UV"):
         uv.ensure_uv(tmp_path, "uv")
+
+
+@pytest.fixture
+def micromamba_manifest(tmp_path):
+    target = micromamba.target_platform()
+    lock = tmp_path / "conda.lock"
+    lock.write_text(
+        f"# platform: {target}\n@EXPLICIT\n"
+        f"https://conda.anaconda.org/conda-forge/{target}/python-3.13.0-0.conda"
+        f"#{'a' * 32}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    source = tmp_path / "catalogue.yaml"
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "environments": {
+                "conda_python": {
+                    "implementations": {
+                        "micromamba": {
+                            "locks": {target: lock.name},
+                            "check_imports": ["json"],
+                            "executables": [
+                                {
+                                    "label": "solver",
+                                    "instances": [
+                                        {
+                                            "command": "solver --help",
+                                            "num_cores": 1,
+                                            "parallel_mode": None,
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    }
+                }
+            },
+        },
+        source,
+    )
+    return source, lock
+
+
+def _create_conda_prefix(self, command, packages=(("pip", "26.3.1"),)):
+    prefix = Path(command[command.index("-p") + 1])
+    prefix.mkdir()
+    python = self.python_path(prefix)
+    python.parent.mkdir(exist_ok=True)
+    python.touch()
+    meta = prefix / "conda-meta"
+    meta.mkdir()
+    (meta / "python-3.13.0-0.json").write_text(
+        json.dumps({"name": "python", "version": "3.13.0", "files": []})
+    )
+    for name, version in packages:
+        (meta / f"{name}-{version}-0.json").write_text(
+            json.dumps(
+                {
+                    "name": name,
+                    "version": version,
+                    "files": [f"Lib/site-packages/{name}-{version}.dist-info/METADATA"],
+                }
+            )
+        )
+
+
+def test_micromamba_plans_explicit_lock_without_bootstrap(
+    micromamba_manifest, tmp_path, monkeypatch
+):
+    source, lock = micromamba_manifest
+    bootstrap = Mock()
+    monkeypatch.setattr(micromamba, "ensure_micromamba", bootstrap)
+    root = tmp_path / "managed"
+    first = hf.provision_environments(
+        source, method="micromamba", dry_run=True, root=root
+    )
+    assert first[0]["method"] == "micromamba"
+    assert first[0]["prefix"].endswith(f"micromamba-{first[0]['fingerprint']}")
+    assert not root.exists()
+    bootstrap.assert_not_called()
+    lock.write_text(
+        lock.read_text(encoding="utf-8").replace("a" * 32, "b" * 32),
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert (
+        hf.provision_environments(source, dry_run=True, root=root)[0]["fingerprint"]
+        != first[0]["fingerprint"]
+    )
+
+
+@pytest.mark.parametrize(
+    "contents, error",
+    [
+        ("python=3.13\n", "@EXPLICIT"),
+        ("@EXPLICIT\n", "nonempty"),
+        ("@EXPLICIT\nhttps://example.org/linux-64/python.conda\n", "hash"),
+        (
+            "@EXPLICIT\nhttps://example.org/python.conda#sha256=" + "a" * 64 + "\n",
+            "MD5",
+        ),
+        (
+            "# platform: wrong-platform\n@EXPLICIT\nhttps://example.org/python.conda#"
+            + "a" * 32
+            + "\n",
+            "wrong platform",
+        ),
+    ],
+)
+def test_micromamba_rejects_invalid_lock(micromamba_manifest, contents, error):
+    source, lock = micromamba_manifest
+    lock.write_text(contents, encoding="utf-8", newline="\n")
+    with pytest.raises(provision.ProvisioningError, match=error):
+        hf.provision_environments(source, method="micromamba", dry_run=True)
+
+
+def test_micromamba_creates_reuses_and_checks_application(
+    micromamba_manifest, installation, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    root = tmp_path / "managed"
+    commands = []
+
+    def run(self, command, directory):
+        commands.append(command)
+        if "create" in command:
+            prefix = Path(command[command.index("-p") + 1])
+            prefix.mkdir()
+            python = self.python_path(prefix)
+            python.parent.mkdir(exist_ok=True)
+            python.touch()
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", run)
+    bootstrap = Mock(return_value=Path("micromamba"))
+    monkeypatch.setattr(micromamba, "ensure_micromamba", bootstrap)
+    probe = Mock()
+    monkeypatch.setattr(micromamba, "check_python_environment", probe)
+    first = hf.provision_environments(source, method="micromamba", root=root)
+    assert first[0]["status"] == "created"
+    assert first[0]["verified"] is True
+    assert commands[0][0] == "micromamba"
+    assert commands[0][commands[0].index("-f") + 1].endswith("explicit.txt")
+    assert any("pip" in command and "install" in command for command in commands)
+    assert probe.call_count == 1
+    saved = hf.envs.get(name="conda_python")
+    assert {exe.label for exe in saved.executables} == {"python_script", "solver"}
+    assert "micromamba activate" in "\n".join(saved.setup or ())
+    assert first[0]["resolution"]["installation"]["method"] == "micromamba"
+    again = hf.provision_environments(source, method="micromamba", root=root)
+    assert again[0]["status"] == "reused"
+    assert len([command for command in commands if "create" in command]) == 1
+    assert bootstrap.call_count == 2
+    assert probe.call_count == 2
+
+
+def test_micromamba_cli_accepts_tool_override(micromamba_manifest):
+    source, _ = micromamba_manifest
+    result = CliRunner().invoke(
+        _make_env_CLI(hf)[0],
+        [
+            "provision",
+            "--source",
+            str(source),
+            "--method",
+            "micromamba",
+            "--micromamba-executable",
+            "micromamba",
+            "--dry-run",
+            "--json",
+            "conda_python",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)[0]["method"] == "micromamba"
+
+
+def test_micromamba_activates_prefix_for_pip_commands(
+    micromamba_manifest, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    plan = provision.plan_environments(hf, source, root=tmp_path / "managed")[0]
+    assert isinstance(plan.provider, micromamba.MicromambaProvisioner)
+    assert plan.prefix is not None
+    assert plan.record_root is not None
+    command = plan.provider.pip_command(plan.prefix, None, "check")
+    assert command[:3] == [str(plan.provider.python_path(plan.prefix)), "-m", "pip"]
+    execute = Mock()
+    monkeypatch.setattr(micromamba, "run_command", execute)
+    plan.provider.run(command, plan.record_root)
+    assert execute.call_args.args[1] == command
+    setup = execute.call_args.args[2]
+    assert any("shell hook" in item for item in setup)
+    assert any("micromamba activate" in item for item in setup)
+
+
+def test_micromamba_installs_hashed_python_lock_and_fingerprints_it(
+    micromamba_manifest, installation, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    requirements = tmp_path / "python.txt"
+    requirements.write_text(
+        "demo==1 --hash=sha256:abc\n", encoding="utf-8", newline="\n"
+    )
+    data = read_YAML_file(source)
+    data["environments"]["conda_python"]["implementations"]["micromamba"][
+        "requirements"
+    ] = requirements.name
+    write_YAML_file(data, source)
+    root = tmp_path / "managed"
+    first = hf.provision_environments(source, dry_run=True, root=root)[0]
+    commands = []
+
+    def run(self, command, directory):
+        commands.append(command)
+        if "create" in command:
+            _create_conda_prefix(self, command)
+        if "--requirement" in command:
+            assert Path(command[command.index("--requirement") + 1]).read_text() == (
+                "demo==1 --hash=sha256:abc\n"
+            )
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", run)
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+    monkeypatch.setattr(uv, "ensure_uv", Mock(side_effect=AssertionError("UV used")))
+    monkeypatch.setattr(micromamba, "check_python_environment", Mock())
+    created = hf.provision_environments(source, root=root)[0]
+    saved = created["resolution"]["installation"]
+    assert saved["python_requirements_lock"] == requirements.read_text()
+    locked = next(command for command in commands if "--requirement" in command)
+    assert locked[1:3] == ["-m", "pip"]
+    assert "--require-hashes" in locked
+    assert "--no-deps" in locked
+    assert locked[locked.index("--only-binary") + 1] == ":all:"
+    assert commands.index(locked) < next(
+        idx for idx, command in enumerate(commands) if any(
+            item.endswith(".whl") for item in command
+        )
+    )
+    requirements.write_text(
+        "demo==2 --hash=sha256:def\n", encoding="utf-8", newline="\n"
+    )
+    second = hf.provision_environments(source, dry_run=True, root=root)[0]
+    assert second["fingerprint"] != first["fingerprint"]
+
+
+@pytest.mark.parametrize(
+    "packages, error",
+    [
+        ((("pip", "26.3.1"), ("packaging", "26.4")), None),
+        ((("pip", "26.3.1"), ("packaging", "26.3")), "packaging.*26.3.*26.4"),
+        ((), "must include pip"),
+    ],
+)
+def test_micromamba_checks_conda_and_python_lock_overlap(
+    micromamba_manifest, tmp_path, monkeypatch, packages, error
+):
+    source, _ = micromamba_manifest
+    (tmp_path / "python.txt").write_text(
+        "packaging==26.4 \\\n    --hash=sha256:abc\n"
+        "pexpect==4.9.0 ; python_version < '3' --hash=sha256:def\n",
+        encoding="utf-8",
+    )
+    data = read_YAML_file(source)
+    implementation = data["environments"]["conda_python"]["implementations"][
+        "micromamba"
+    ]
+    implementation["requirements"] = "python.txt"
+    implementation["verify_application"] = False
+    write_YAML_file(data, source)
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+    monkeypatch.setattr(micromamba, "check_python_environment", Mock())
+    commands = []
+
+    def run(self, command, root):
+        commands.append(command)
+        if "create" in command:
+            _create_conda_prefix(self, command, packages)
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", run)
+    root = tmp_path / "managed"
+    if error is None:
+        hf.provision_environments(source, root=root)
+        assert any("--requirement" in command for command in commands)
+    else:
+        with pytest.raises(provision.ProvisioningError, match=error):
+            hf.provision_environments(source, root=root)
+        assert not any("--requirement" in command for command in commands)
+        assert not list((root / "envs").iterdir())
+
+
+@pytest.mark.parametrize("contents", ["-r other.txt\n", "hpcflow==1\n"])
+def test_micromamba_rejects_invalid_python_lock(
+    micromamba_manifest, tmp_path, contents
+):
+    source, _ = micromamba_manifest
+    (tmp_path / "python.txt").write_text(contents, encoding="utf-8")
+    data = read_YAML_file(source)
+    data["environments"]["conda_python"]["implementations"]["micromamba"][
+        "requirements"
+    ] = "python.txt"
+    write_YAML_file(data, source)
+    with pytest.raises(provision.ProvisioningError):
+        hf.provision_environments(source, dry_run=True)
+
+
+def test_micromamba_can_skip_application_wheels(
+    micromamba_manifest, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    data = read_YAML_file(source)
+    data["environments"]["conda_python"]["implementations"]["micromamba"][
+        "verify_application"
+    ] = False
+    write_YAML_file(data, source)
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+    monkeypatch.setattr(
+        uv, "ensure_uv", Mock(side_effect=AssertionError("UV not needed"))
+    )
+    monkeypatch.setattr(micromamba, "check_python_environment", Mock())
+
+    def create(self, command, root):
+        prefix = Path(command[command.index("-p") + 1])
+        prefix.mkdir()
+        python = self.python_path(prefix)
+        python.parent.mkdir(exist_ok=True)
+        python.touch()
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", create)
+    result = hf.provision_environments(
+        source, root=tmp_path / "managed", method="micromamba"
+    )
+    assert result[0]["status"] == "created"
+    assert result[0]["resolution"]["installation"]["application_packages"] == []
+
+
+def test_micromamba_checks_native_commands_on_install_and_reuse(
+    micromamba_manifest, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    data = read_YAML_file(source)
+    implementation = data["environments"]["conda_python"]["implementations"][
+        "micromamba"
+    ]
+    implementation["verify_application"] = False
+    implementation["check_commands"] = [["solver", "--help"]]
+    write_YAML_file(data, source)
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+    monkeypatch.setattr(micromamba, "check_python_environment", Mock())
+    probe = Mock()
+    monkeypatch.setattr(micromamba, "run_command", probe)
+
+    def create(self, command, root):
+        prefix = Path(command[command.index("-p") + 1])
+        prefix.mkdir()
+        python = self.python_path(prefix)
+        python.parent.mkdir(exist_ok=True)
+        python.touch()
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", create)
+    root = tmp_path / "managed"
+    hf.provision_environments(source, root=root)
+    hf.provision_environments(source, root=root)
+    assert probe.call_count == 2
+    assert probe.call_args.args[1] == ["solver", "--help"]
+    assert any("micromamba activate" in item for item in probe.call_args.args[2])
+    monkeypatch.setattr(uv.UVProvisioner, "check", Mock(return_value={}))
+    from hpcflow.sdk.environments.checks import check_environment
+
+    report = check_environment(hf, hf.envs.get(name="conda_python"))
+    assert report["verification"]["commands"] == [["solver", "--help"]]
+    assert probe.call_count == 3
+
+
+def test_micromamba_refuses_unknown_prefix(micromamba_manifest, tmp_path):
+    source, _ = micromamba_manifest
+    root = tmp_path / "managed"
+    plan = provision.plan_environments(hf, source, root=root)[0]
+    assert plan.prefix is not None
+    plan.prefix.mkdir(parents=True)
+    with pytest.raises(provision.ProvisioningError, match="Unrecognised"):
+        hf.provision_environments(source, root=root, method="micromamba")
+    assert plan.prefix.is_dir()
+
+
+def test_micromamba_rejects_missing_python_before_registration(
+    micromamba_manifest, installation, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+
+    def create_without_python(self, command, root):
+        if "create" in command:
+            Path(command[command.index("-p") + 1]).mkdir()
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", create_without_python)
+    root = tmp_path / "managed"
+    with pytest.raises(provision.ProvisioningError, match="must include Python"):
+        hf.provision_environments(source, method="micromamba", root=root)
+    assert not list((root / "envs").iterdir())
+    assert all(env.name != "conda_python" for env in hf.envs)
+
+
+def test_micromamba_supports_locks_without_python(
+    micromamba_manifest, tmp_path, monkeypatch
+):
+    source, _ = micromamba_manifest
+    data = read_YAML_file(source)
+    implementation = data["environments"]["conda_python"]["implementations"][
+        "micromamba"
+    ]
+    implementation["python_environment"] = False
+    write_YAML_file(data, source)
+    with pytest.raises(provision.ProvisioningError, match="without Python cannot"):
+        hf.provision_environments(source, method="micromamba", dry_run=True)
+
+    del implementation["check_imports"]
+    implementation["check_commands"] = [["solver", "--help"]]
+    write_YAML_file(data, source)
+    monkeypatch.setattr(
+        micromamba, "ensure_micromamba", Mock(return_value=Path("micromamba"))
+    )
+    monkeypatch.setattr(
+        micromamba,
+        "check_python_environment",
+        Mock(side_effect=AssertionError("no Python to check")),
+    )
+    monkeypatch.setattr(
+        uv.UVProvisioner, "check", Mock(side_effect=AssertionError("no Python"))
+    )
+    probe = Mock()
+    monkeypatch.setattr(micromamba, "run_command", probe)
+    finish = Mock()
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "finish_prefix", finish)
+
+    def create_without_python(self, command, root):
+        Path(command[command.index("-p") + 1]).mkdir()
+
+    monkeypatch.setattr(micromamba.MicromambaProvisioner, "run", create_without_python)
+    result = hf.provision_environments(
+        source, method="micromamba", root=tmp_path / "managed"
+    )
+    assert result[0]["status"] == "created"
+    assert result[0]["resolution"]["installation"]["application_packages"] == []
+    assert finish.call_count == 1
+    environment = hf.envs.get(name="conda_python")
+    assert [executable.label for executable in environment.executables] == ["solver"]
+    from hpcflow.sdk.environments.checks import check_environment
+
+    report = check_environment(hf, environment)
+    assert report["verification"] == {"commands": [["solver", "--help"]]}
+    assert probe.call_count == 2
+
+
+def test_pinned_micromamba_download_checks_hash_and_reuses(tmp_path, monkeypatch):
+    target = micromamba.target_platform()
+    asset = f"micromamba-{target}" + (".exe" if os.name == "nt" else "")
+    binary = b"example-binary"
+    metadata = {
+        "version": micromamba.MICROMAMBA_VERSION,
+        "sha256": {asset: hashlib.sha256(binary).hexdigest()},
+    }
+    original_loads = micromamba.json.loads
+    monkeypatch.setattr(micromamba.json, "loads", lambda text: metadata)
+    download = Mock(return_value=Mock(content=binary))
+    monkeypatch.setattr(micromamba.requests, "get", download)
+    monkeypatch.setattr(
+        micromamba.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "2.10.0\n", "")),
+    )
+    assert micromamba.ensure_micromamba(tmp_path).read_bytes() == binary
+    micromamba.ensure_micromamba(tmp_path)
+    assert download.call_count == 1
+    monkeypatch.setattr(micromamba.json, "loads", original_loads)
+
+
+def test_pinned_micromamba_rejects_changed_binary(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        micromamba.requests, "get", Mock(return_value=Mock(content=b"corrupt"))
+    )
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        micromamba.ensure_micromamba(tmp_path)
+    assert not [
+        path
+        for path in (tmp_path / "tools").rglob("*")
+        if path.is_file() and path.name.startswith("micromamba")
+    ]
 
 
 @pytest.fixture
@@ -1218,7 +1783,7 @@ def test_editable_project_validation_occurs_before_writes(manifest, tmp_path):
 
 
 def test_editables_reject_non_python_only_plans(manifest, editable_project):
-    with pytest.raises(provision.ProvisioningError, match="at least one UV"):
+    with pytest.raises(provision.ProvisioningError, match="at least one Python"):
         hf.provision_environments(
             manifest, method="import", editable=[editable_project], dry_run=True
         )

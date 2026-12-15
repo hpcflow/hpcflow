@@ -633,8 +633,7 @@ class EnvironmentsList(AppDataList["Environment"]):
     def _handle_multi_results(
         self, result: Sequence[Environment], kwargs: dict[str, Any]
     ) -> Sequence[Environment]:
-        """If no specifiers were provided, match the environment with no specifiers,
-        if one exists."""
+        """Prefer the specifier-free default only when no method variant matches."""
         if len(result) > 1:
             identities = [
                 (self._app.canonical_environment_name(env.name), get_hash(env.specifiers))
@@ -647,7 +646,7 @@ class EnvironmentsList(AppDataList["Environment"]):
                     f"Multiple equivalent environments match: {kwargs}."
                 )
             specifiers = {k: v for k, v in kwargs.items() if k != "name"}
-            if not specifiers:
+            if not specifiers and not any("method" in env.specifiers for env in result):
                 for res_i in result:
                     if not res_i.specifiers:
                         return [res_i]

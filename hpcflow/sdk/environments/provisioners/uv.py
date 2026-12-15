@@ -25,6 +25,7 @@ from .base import (
 )
 from .. import applications
 from hpcflow.sdk.environment_checks import check_python_environment
+from hpcflow.sdk.utils.files import remove_tree
 
 if TYPE_CHECKING:
     from hpcflow.sdk.core.environment import Environment, Executable
@@ -35,6 +36,16 @@ from zipfile import ZipFile
 import requests
 
 UV_VERSION = "0.13.14"
+
+
+def validate_requirements_lock(contents: bytes) -> None:
+    """Reject requirements files that delegate to other files or indexes."""
+    for line in contents.decode("utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("-") and not stripped.startswith("--hash="):
+            raise ValueError(
+                "Use a self-contained hashed requirements lock; includes and index directives are not supported."
+            )
 
 
 def target_platform() -> str:
@@ -214,7 +225,9 @@ class UVProvisioner(EnvironmentProvisioner):
             return
         minimum = self.definition["min_glibc"]
         if not isinstance(minimum, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", minimum):
-            raise ValueError("UV min_glibc must be a quoted 'major.minor' version.")
+            raise ValueError(
+                f"{self.method} min_glibc must be a quoted 'major.minor' version."
+            )
         if platform.system() != "Linux":
             return
 
@@ -321,12 +334,7 @@ class UVProvisioner(EnvironmentProvisioner):
                 else relative_source(source, reference)
             ),
         )
-        for line in contents.decode("utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("-") and not stripped.startswith("--hash="):
-                raise ValueError(
-                    "Use a self-contained hashed requirements lock; includes and index directives are not supported."
-                )
+        validate_requirements_lock(contents)
         return contents
 
     def get_uv(self, root: Path, executable: str | Path | None = None) -> Path:
@@ -398,33 +406,42 @@ class UVProvisioner(EnvironmentProvisioner):
             ],
         )
 
-    def _install_editables(self, plan: ProvisionPlan, uv: Path, managed: Path) -> None:
-        if not plan.editable_sources:
-            return
-        assert plan.prefix is not None
-        python = self.python_path(plan.prefix)
-        command = [
+    def pip_command(self, prefix: Path, uv: Path | None, *args: str) -> list[str]:
+        """Build a pip subcommand, such as ``install``, targeting ``prefix``."""
+        assert uv is not None
+        command, *options = args
+        return [
             str(uv),
             "--no-config",
             "pip",
-            "install",
+            command,
             "--python",
-            str(python),
-            "--no-deps",
+            str(self.python_path(prefix)),
+            *options,
         ]
-        for source in plan.editable_sources:
-            command.extend(["--editable", str(source.path)])
-        self.run(command, managed)
 
-    def _check_dependencies(self, plan: ProvisionPlan, uv: Path, managed: Path) -> None:
+    def _install_editables(
+        self, plan: ProvisionPlan, uv: Path | None, managed: Path
+    ) -> None:
+        if not plan.editable_sources:
+            return
         assert plan.prefix is not None
-        python = self.python_path(plan.prefix)
+        editables: list[str] = []
+        for source in plan.editable_sources:
+            editables.extend(["--editable", str(source.path)])
         self.run(
-            [str(uv), "--no-config", "pip", "check", "--python", str(python)], managed
+            self.pip_command(plan.prefix, uv, "install", "--no-deps", *editables),
+            managed,
         )
 
+    def _check_dependencies(
+        self, plan: ProvisionPlan, uv: Path | None, managed: Path
+    ) -> None:
+        assert plan.prefix is not None
+        self.run(self.pip_command(plan.prefix, uv, "check"), managed)
+
     def _install_applications(
-        self, plan: ProvisionPlan, uv: Path, managed: Path
+        self, plan: ProvisionPlan, uv: Path | None, managed: Path
     ) -> list[dict[str, Any]]:
         assert plan.prefix is not None
         records = []
@@ -434,18 +451,8 @@ class UVProvisioner(EnvironmentProvisioner):
             paths.append(str(path))
             records.append(record)
         if paths:
-            python = self.python_path(plan.prefix)
             self.run(
-                [
-                    str(uv),
-                    "--no-config",
-                    "pip",
-                    "install",
-                    "--python",
-                    str(python),
-                    "--no-deps",
-                    *paths,
-                ],
+                self.pip_command(plan.prefix, uv, "install", "--no-deps", *paths),
                 managed,
             )
         return records
@@ -605,7 +612,7 @@ class UVProvisioner(EnvironmentProvisioner):
                     and not prefix.is_symlink()
                     and prefix.resolve().parent == (managed / "envs").resolve()
                 ):
-                    shutil.rmtree(prefix)
+                    remove_tree(prefix)
                 raise
         if reuse:
             uv = self.get_uv(managed, uv_executable)

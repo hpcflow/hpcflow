@@ -14,7 +14,7 @@ import platform
 from pathlib import Path
 import re
 import shlex
-import shutil
+from hpcflow.sdk.utils.files import remove_tree
 import sys
 import tempfile
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
@@ -25,6 +25,7 @@ from hpcflow.sdk.core.utils import read_YAML_file, read_YAML_str
 from hpcflow.sdk.core.errors import MissingVariableSubstitutionError
 from .provisioners import EnvironmentProvisioner, InstallResult, ProvisioningError
 from .provisioners.uv import UVProvisioner, exclusive_lock
+from .provisioners.micromamba import MicromambaProvisioner
 from .provisioners.registry import create_implementation, implementation_class
 from .editable import EditableSource, resolve_sources
 from . import applications
@@ -63,6 +64,7 @@ class ProvisionPlan:
     current_environment: bool = False
     shared_by: tuple[str, ...] = ()
     selection_source: str = ""
+    with_method_specifier: bool = False
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -155,7 +157,15 @@ def plan_environments(
     requirements: Mapping[str, Mapping[str, str]] | None = None,
     names: Sequence[str] = (),
     method: str | None = None,
-    prefer: Sequence[str] = ("uv", "docker", "apptainer", "singularity", "import"),
+    with_method_specifier: bool = False,
+    prefer: Sequence[str] = (
+        "uv",
+        "micromamba",
+        "docker",
+        "apptainer",
+        "singularity",
+        "import",
+    ),
     variables: Mapping[str, str] | None = None,
     remote: bool = False,
     root: str | Path | None = None,
@@ -171,6 +181,8 @@ def plan_environments(
     locks, using as few installations as possible. ``use_current`` installs into the
     active Python environment; with ``python_only``, environments whose locks conflict
     with that installation are provisioned in managed environments.
+    ``with_method_specifier`` adds the selected backend to the saved environment
+    specifiers without changing catalogue selection or installation identity.
     """
     source = str(app.resolve_import_path(source, remote=remote))
     selection_source = source
@@ -255,6 +267,12 @@ def plan_environments(
                 f"No supported implementation for {name!r}; preferences: {preferences!r}."
             )
         backend, implementation = selected
+        add_method = with_method_specifier and "method" not in specifiers
+        if with_method_specifier and not add_method and specifiers["method"] != backend:
+            raise ProvisioningError(
+                f"Environment {name!r} already declares method={specifiers['method']!r}; "
+                f"cannot tag it with {backend!r}."
+            )
         implementation = dict(implementation)
         implementation["setup"] = [
             *_strings(definition.get("setup", []), "setup"),
@@ -283,14 +301,20 @@ def plan_environments(
                 raise ProvisioningError(str(exc)) from exc
             assert lock_bytes is not None
             application_names = {"hpcflow", applications.canonical_name(app.package_name)}
-            for line in lock_bytes.decode("utf-8").splitlines():
-                match = re.match(
-                    r"^([A-Za-z0-9_.-]+)(?:\[.*?\])?\s*(?:[=<>!~@])", line.strip()
-                )
-                if match and applications.canonical_name(match[1]) in application_names:
-                    raise ProvisioningError(
-                        "Keep application/SDK packages out of dependency locks; export them separately with --no-emit-package."
+            dependency_locks = [lock_bytes]
+            if isinstance(provider, MicromambaProvisioner):
+                if provider.python_requirements is not None:
+                    dependency_locks.append(provider.python_requirements)
+            for dependency_lock in dependency_locks:
+                for line in dependency_lock.decode("utf-8").splitlines():
+                    match = re.match(
+                        r"^([A-Za-z0-9_.-]+)(?:\[.*?\])?\s*(?:[=<>!~@])",
+                        line.strip(),
                     )
+                    if match and applications.canonical_name(match[1]) in application_names:
+                        raise ProvisioningError(
+                            "Keep application/SDK packages out of dependency locks; export them separately with --no-emit-package."
+                        )
         identity: dict[str, Any] = {
             "method": backend,
             "implementation": provider.identity(),
@@ -313,7 +337,9 @@ def plan_environments(
             identity["application_packages"] = [
                 package.identity() for package in application_packages
             ]
-        selected_sources = editable_sources if provider.supports_editables else ()
+        selected_sources = (
+            editable_sources if provider.accepts_editable_sources() else ()
+        )
         if selected_sources:
             identity["editable_sources"] = [
                 source.identity() for source in selected_sources
@@ -326,7 +352,7 @@ def plan_environments(
             ProvisionPlan(
                 name,
                 backend,
-                dict(specifiers),
+                {**specifiers, "method": backend} if add_method else dict(specifiers),
                 implementation,
                 definition_source,
                 fingerprint,
@@ -339,17 +365,18 @@ def plan_environments(
                 provider,
                 identity,
                 selection_source=selection_source,
+                with_method_specifier=add_method,
             )
         )
     if editable_sources and not any(plan.editable_sources for plan in plans):
         raise ProvisioningError(
-            "Editable source options require at least one UV implementation."
+            "Editable source options require at least one Python implementation."
         )
     if wheels and not any(
         plan.provider is not None and plan.provider.verify_application for plan in plans
     ):
         raise ProvisioningError(
-            "Application wheels require a UV implementation with application verification enabled."
+            "Application wheels require a Python implementation with application verification enabled."
         )
     if python_only or use_current:
         plans = _share_installations(
@@ -672,6 +699,7 @@ def _record_resolution(
         "environment": {"name": plan.name, "specifiers": plan.specifiers},
         "source": plan.source,
         "selection_source": plan.selection_source,
+        **({"with_method_specifier": True} if plan.with_method_specifier else {}),
         "catalogue_application": {"package": app.package_name, "version": app.version},
         "installation": {
             "id": plan.installation,
@@ -705,6 +733,19 @@ def _record_resolution(
                 if plan.requirements is not None
                 else None
             ),
+            **(
+                {
+                    "python_requirements_sha256": hashlib.sha256(
+                        plan.provider.python_requirements
+                    ).hexdigest(),
+                    "python_requirements_lock": plan.provider.python_requirements.decode(
+                        "utf-8"
+                    ),
+                }
+                if isinstance(plan.provider, MicromambaProvisioner)
+                and plan.provider.python_requirements is not None
+                else {}
+            ),
         },
         "verification": (
             asdict(verification)
@@ -733,6 +774,7 @@ def apply_plan(
     plan: ProvisionPlan,
     *,
     uv_executable: str | Path | None = None,
+    micromamba_executable: str | Path | None = None,
     replace: bool = False,
     variables: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -740,7 +782,11 @@ def apply_plan(
     provider = plan.provider
     if provider is None or provider.app is not app:
         raise ProvisioningError("The plan has no implementation for this application.")
+    if isinstance(provider, MicromambaProvisioner):
+        provider.micromamba_executable = micromamba_executable
     environment = provider.get_environment(plan.prefix)
+    if plan.with_method_specifier:
+        environment.specifiers = {**environment.specifiers, "method": plan.method}
     existing_matches = [
         item
         for item in app.envs.get_all(name=plan.name)
@@ -791,6 +837,7 @@ def provision_environments(
     *,
     dry_run: bool = False,
     uv_executable: str | Path | None = None,
+    micromamba_executable: str | Path | None = None,
     replace: bool = False,
     **options: Any,
 ) -> list[dict[str, Any]]:
@@ -802,6 +849,7 @@ def provision_environments(
             app,
             plan,
             uv_executable=uv_executable,
+            micromamba_executable=micromamba_executable,
             replace=replace,
             variables=options.get("variables"),
         )
@@ -822,6 +870,9 @@ def _reprovision_command(
     if isinstance(source, str) and source != BUILTIN_CATALOGUE:
         arguments.extend(["--source", source])
     for key, value in sorted(environment.specifiers.items()):
+        if key == "method" and record.get("with_method_specifier"):
+            arguments.extend(["--method", value, "--with-method-specifier"])
+            continue
         arguments.extend(["--specifier", key, value])
 
     shell = app.config.default_shell
@@ -997,7 +1048,7 @@ def clean_installations(
             if _path_key(candidate) in _registered_installation_prefixes(app):
                 result["retained"].append(str(candidate))
                 continue
-            shutil.rmtree(candidate)
+            remove_tree(candidate)
             result["removed"].append(str(candidate))
     return result
 
@@ -1010,6 +1061,7 @@ def setup_site(
     dry_run: bool = False,
     variables: Mapping[str, str] | None = None,
     uv_executable: str | Path | None = None,
+    micromamba_executable: str | Path | None = None,
     replace: bool = False,
     root: str | Path | None = None,
     editable: Sequence[str | Path] = (),
@@ -1047,7 +1099,8 @@ def setup_site(
             names=_strings(provisioning.get("environments", []), "environments"),
             prefer=_strings(
                 provisioning.get(
-                    "prefer", ["uv", "docker", "apptainer", "singularity", "import"]
+                    "prefer",
+                    ["uv", "micromamba", "docker", "apptainer", "singularity", "import"],
                 ),
                 "prefer",
             ),
@@ -1078,7 +1131,12 @@ def setup_site(
     app.config.save()
     result["environments"] = [
         apply_plan(
-            app, plan, uv_executable=uv_executable, replace=replace, variables=variables
+            app,
+            plan,
+            uv_executable=uv_executable,
+            micromamba_executable=micromamba_executable,
+            replace=replace,
+            variables=variables,
         )
         for plan in plans
     ]

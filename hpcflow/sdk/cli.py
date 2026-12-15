@@ -2305,7 +2305,7 @@ def _editable_options(function):
         "--editable",
         multiple=True,
         type=click.Path(exists=True, file_okay=False, path_type=Path),
-        help="Install a local Python project editable in UV environments; repeat for multiple projects (mutable development mode).",
+        help="Install a local Python project editable in UV or micromamba environments; repeat for multiple projects (mutable development mode).",
     )(function)
 
 
@@ -2330,6 +2330,11 @@ def _make_site_setup_CLI(app: BaseApp):
         help="Use this UV executable instead of the pinned vendored default.",
     )
     @click.option(
+        "--micromamba-executable",
+        type=str,
+        help="Use this micromamba executable instead of the pinned vendored default.",
+    )
+    @click.option(
         "--root",
         type=click.Path(path_type=Path),
         help="Persistent directory for provisioned environments, tools and caches.",
@@ -2345,6 +2350,7 @@ def _make_site_setup_CLI(app: BaseApp):
         variables,
         dry_run,
         uv_executable,
+        micromamba_executable,
         root,
         replace,
         editable,
@@ -2362,6 +2368,7 @@ def _make_site_setup_CLI(app: BaseApp):
                 variables=dict(variables),
                 dry_run=dry_run,
                 uv_executable=uv_executable,
+                micromamba_executable=micromamba_executable,
                 root=root,
                 replace=replace,
             )
@@ -2441,7 +2448,7 @@ def _make_env_CLI(app: BaseApp):
         "--info",
         "show_info",
         is_flag=True,
-        help="Show provisioning storage and UV locations without installing anything.",
+        help="Show provisioning storage and tool locations without installing anything.",
     )
     @click.option(
         "--remote",
@@ -2467,6 +2474,11 @@ def _make_env_CLI(app: BaseApp):
         type=str,
         help="Use this provisioning method, including application-registered methods.",
     )
+    @click.option(
+        "--with-method-specifier",
+        is_flag=True,
+        help="Save the selected provisioning method as an environment specifier.",
+    )
     @click.option("--var", "variables", nargs=2, multiple=True)
     @click.option("--dry-run", is_flag=True)
     @click.option(
@@ -2476,6 +2488,7 @@ def _make_env_CLI(app: BaseApp):
         "--show-log", is_flag=True, help="Show the installer log after provisioning."
     )
     @click.option("--uv-executable", type=str)
+    @click.option("--micromamba-executable", type=str)
     @click.option("--root", type=click.Path(path_type=Path))
     @click.option("--replace", is_flag=True)
     def provision(
@@ -2490,11 +2503,13 @@ def _make_env_CLI(app: BaseApp):
         names,
         specifiers,
         method,
+        with_method_specifier,
         variables,
         dry_run: bool,
         as_json: bool,
         show_log: bool,
         uv_executable,
+        micromamba_executable,
         root: Path | None,
         replace,
         editable,
@@ -2539,8 +2554,10 @@ def _make_env_CLI(app: BaseApp):
         if (show_choices or show_info) and (
             specifiers
             or method
+            or with_method_specifier
             or dry_run
             or uv_executable
+            or micromamba_executable
             or replace
             or editable
             or wheels
@@ -2561,6 +2578,7 @@ def _make_env_CLI(app: BaseApp):
                 or editable
                 or wheels
                 or method
+                or with_method_specifier
                 or show_log
             ):
                 raise click.UsageError(
@@ -2659,9 +2677,11 @@ def _make_env_CLI(app: BaseApp):
                                 {names[0]: dict(specifiers)} if specifiers else None
                             ),
                             method=method,
+                            with_method_specifier=with_method_specifier,
                             variables=dict(variables),
                             dry_run=dry_run,
                             uv_executable=uv_executable,
+                            micromamba_executable=micromamba_executable,
                             root=root,
                             replace=replace,
                             python_only=all_python,

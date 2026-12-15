@@ -4232,24 +4232,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         env_source = env_source_file or self.config.get("config_directory").joinpath(
             file_name
         )
-        if self.environment_name_suffix:
-            matches = [
-                item
-                for item in self.envs.get_all(name=env.name)
-                if item.specifiers == env.specifiers
-            ]
-            if len(matches) > 1:
-                raise ObjectListMultipleMatchError(
-                    f"Multiple equivalent environments match {env.name!r} "
-                    f"with specifiers {env.specifiers!r}."
-                )
-        if env in self.envs:
+        matches = [
+            item
+            for item in self.envs.get_all(name=env.name)
+            if item.specifiers == env.specifiers
+        ]
+        if len(matches) > 1:
+            raise ObjectListMultipleMatchError(
+                f"Multiple equivalent environments match {env.name!r} "
+                f"with specifiers {env.specifiers!r}."
+            )
+        if matches:
             if replace:
                 print(f"Replacing existing environment: {env.name} {env.specs_fmt}.")
-                if self.environment_name_suffix:
-                    self._remove_envs_from_files(matches)
-                else:
-                    self.remove_env(name=env.name, specifiers=env.specifiers)
+                self._remove_envs_from_files(matches)
             else:
                 raise EnvironmentAlreadyExists(env)
         assert isinstance(env_source, Path)

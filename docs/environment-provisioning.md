@@ -27,6 +27,106 @@ including installation and resolution-record paths;
 the log path and any displayed log text go to stderr. Custom provisioners should
 use the common launcher for subprocesses whose output belongs in the log.
 
+### Keep multiple provisioning methods for one environment
+
+Use `--with-method-specifier` to save the selected method as a `method`
+specifier. This lets two methods coexist for the same name and version:
+
+```console
+matflow env provision python --method uv --with-method-specifier
+matflow env provision python --method micromamba --with-method-specifier
+```
+
+`--method` selects the installer; `--with-method-specifier` also works without
+`--method`, tagging the automatically selected method. The flag leaves existing
+untagged definitions untouched and does not change the installation fingerprint.
+The Python API equivalent is `with_method_specifier=True`.
+
+When multiple definitions match and one has a method specifier, lookup does not
+silently pick an untagged definition. To choose a tagged definition, add the
+method to the task's environment specifiers in the workflow:
+
+```yaml
+tasks:
+  - schema: my_task
+    environments:
+      python:
+        method: micromamba
+```
+
+### Conda-compatible environments
+
+The `micromamba` method installs an **explicit, platform-specific conda lock**
+without solving at provisioning time. A custom catalogue can provide it alongside
+other implementations:
+
+```yaml
+schema_version: 1
+environments:
+  analysis:
+    implementations:
+      micromamba:
+        locks:
+          linux-64: locks/conda-linux-64.lock
+          win-64: locks/conda-win-64.lock
+        requirements: locks/python-requirements.txt
+        check_imports: [numpy]
+        executables:
+          - label: analysis_tool
+            instances:
+              - command: analysis-tool <<args>>
+                num_cores: 1
+                parallel_mode: null
+```
+
+Each referenced conda lock must contain `@EXPLICIT` followed by HTTPS or file
+package URLs with MD5 hashes. It must include Python unless the implementation
+sets `python_environment: false`. Micromamba verifies MD5
+for explicit entries; SHA-256 fragments are rejected because micromamba does
+not verify them in this format. MD5 is not collision-resistant. For example,
+render per-platform explicit locks with
+`conda-lock render --kind explicit` from a reviewed unified lock. Lock paths
+are relative to the catalogue; only the current host's platform lock is read.
+Unlisted platforms fail during planning, including `--dry-run`.
+
+The optional `requirements` points to a self-contained, hashed requirements
+lock, such as a UV export; the same file can be shared with a UV implementation.
+The conda lock must then include `pip`, which installs the pinned wheels without
+dependency resolution and checks the complete environment, so this method does
+not need UV. Include all application dependencies in the conda and Python locks
+together. Both lock contents contribute to the installation fingerprint.
+
+A Python distribution in both locks (for example `packaging`, a dependency of
+conda's `pip`) must have the same version in each. Before running pip, HPCFlow
+compares the conda prefix's installed `.dist-info` metadata with the applicable
+pins. A mismatch stops provisioning instead of letting pip replace a
+conda-owned package; equal versions are left to conda. To fix a mismatch, add
+the Python lock's version as an exact spec when resolving the conda lock.
+Optional `check_commands` lists native commands and arguments to run after
+activation when provisioning or checking the environment.
+
+Set `python_environment: false` for a lock without Python, such as a Julia or
+native-tool environment. Such an implementation cannot use `requirements`,
+`check_imports`, `verify_application` or `--editable`; it provides no
+`python_script` executable, and `check_commands` is its readiness check.
+Subclasses can override `finish_prefix` to complete a newly created prefix
+before checks, for example to install a language's own locked packages.
+
+Run `matflow env provision analysis --source catalogue.yaml --method micromamba`.
+Micromamba 2.10.0-0 is fetched from the official release on first use and
+SHA-256 verified into the provisioning root, as UV is. No shell profile is
+modified. Provide `--micromamba-executable PATH` for an existing compatible
+binary (which must also be available to job hosts). After micromamba creates
+the conda prefix, the prefix's pip installs matching MatFlow/HPCFlow wheels
+without resolving their dependencies and verifies Python imports. Pip runs with
+`--isolated`, so user pip configuration and `PIP_*` variables are ignored. Supply
+candidate wheels with `--wheel` or development sources with `--editable`.
+The lock must therefore already include the application dependencies and any
+native packages; it is not an environment.yml and is not modified on reuse.
+Native executable commands run after a local micromamba activation of the
+managed prefix. MatFlow's catalogue includes micromamba alternatives for its
+Python environments and selected DAMASK solvers.
+
 One variant per name may have `default: true`. Unqualified selection uses it;
 single variants need no tag. Explicit constraints remain authoritative and
 ambiguous partial constraints still fail. Multiple defaults/non-boolean tags
@@ -155,8 +255,8 @@ images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.1
 managed installations use CPython 3.13.18 (3.12.12 for the legacy DAMASK parsers).
 Site setup metadata and full workflow validation still need completing. Profiles
 without a provisioning section import configuration only and report that explicitly.
-Supported methods are UV, Docker, Apptainer, Singularity and recipe import;
-Conda remains future work.
+Supported methods are UV, micromamba (for explicit platform locks), Docker,
+Apptainer, Singularity and recipe import.
 
 ## Application-owned catalogues
 

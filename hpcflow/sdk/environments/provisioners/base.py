@@ -94,6 +94,10 @@ class EnvironmentProvisioner(ABC):
     def verify_application(self) -> bool:
         return False
 
+    def accepts_editable_sources(self) -> bool:
+        """Whether this configured implementation installs development sources."""
+        return self.supports_editables
+
     def identity(self) -> dict[str, str]:
         cls = type(self)
         return {
@@ -175,7 +179,7 @@ def run_command(
         return
     shell = app.config.default_shell
     if shell not in ("bash", "powershell"):
-        raise ProvisioningError("UV provisioning setup supports Bash or PowerShell.")
+        raise ProvisioningError("Provisioning setup supports Bash or PowerShell.")
     quoted = " ".join(
         shlex.quote(arg) if shell == "bash" else "'" + arg.replace("'", "''") + "'"
         for arg in command
