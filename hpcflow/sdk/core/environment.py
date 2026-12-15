@@ -291,6 +291,16 @@ class Environment(JSONLike):
     def __repr__(self):
         return f"{self.__class__.__name__}({self.name!r})"
 
+    @property
+    def provisioning_fingerprint(self) -> str | None:
+        """The fingerprint of the provisioned installation, if any."""
+        installation = (self.provisioning or {}).get("installation")
+        if isinstance(installation, dict):
+            fingerprint = installation.get("fingerprint")
+            if isinstance(fingerprint, str):
+                return fingerprint
+        return None
+
     def _validate(self):
         if dup_labels := get_duplicate_items(exe.label for exe in self.executables):
             raise DuplicateExecutableError(dup_labels)

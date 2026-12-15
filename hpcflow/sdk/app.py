@@ -4463,7 +4463,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
 
     def _get_envs_table(self, include_source: bool = True) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Label"]
+        headers = ["ID", "Name", "Specifiers", "Label", "Fingerprint"]
         if include_source:
             headers.append("Source")
         tab = Table(*headers, box=box.SIMPLE)
@@ -4471,12 +4471,14 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             for row_idx, (key, val) in enumerate((env.specifiers or {"": None}).items()):
                 spec_col = f"{key}: {val}" if key != "" else "-"
                 lab_col = (env.setup_label or "-") if row_idx == 0 else ""
+                fp_col = (env.provisioning_fingerprint or "-") if row_idx == 0 else ""
                 src_col = str(env.source_file) or "-" if row_idx == 0 else ""
                 cols = [
                     str(env_idx),
                     env.name if row_idx == 0 else "",
                     spec_col,
                     lab_col,
+                    fp_col,
                 ]
                 if include_source:
                     cols.append(src_col)
@@ -4508,6 +4510,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             tab.add_row("name", Pretty(env.name))
             tab.add_row("specifiers", Pretty(env.specifiers))
             tab.add_row("label", Pretty(env.setup_label))
+            tab.add_row("fingerprint", env.provisioning_fingerprint or "-")
             tab.add_row("source", str(env.source_file))
             tab.add_row("setup", "\n".join(env.setup or []) or "-")
             tab.add_row("executables:", "-" if not execs else "")

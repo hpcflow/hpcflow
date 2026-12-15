@@ -4,6 +4,7 @@ import hashlib
 from io import BytesIO
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -217,6 +218,22 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     result = CliRunner().invoke(cli, ["status", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)[0]["status"] == "stale"
+
+
+def test_env_list_and_show_include_provisioning_fingerprint(
+    manifest, tmp_path, installation, capsys, monkeypatch
+):
+    from rich.console import Console
+
+    record = hf.provision_environments(manifest, root=tmp_path / "managed")[0]
+    console = Console(width=200, record=True)
+    console.print(hf._get_envs_table(include_source=False))
+    assert record["fingerprint"] in console.export_text()
+
+    monkeypatch.setenv("COLUMNS", "200")
+    capsys.readouterr()
+    hf.show_env(name=record["name"], specifiers=record["specifiers"])
+    assert re.search(rf"fingerprint\s+{record['fingerprint']}", capsys.readouterr().out)
 
 
 def test_clean_installations_dry_run_and_apply_preserve_references_and_unknown_dirs(

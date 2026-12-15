@@ -447,7 +447,9 @@ A stable installation fingerprint covers the resolved implementation, dependency
 contents, host platform and pinned UV version. Application execution environments also
 include the submitting application/version. Role names and specifiers are separate
 bindings, so identical installations can serve several roles. `ROOT/envs/uv-FINGERPRINT`
-is independent of any one role name.
+is independent of any one role name. `env list` shows each registration's fingerprint in
+a `Fingerprint` column, and `env show` includes it as a `fingerprint` row; both show
+`-` for environments that were not provisioned.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation
