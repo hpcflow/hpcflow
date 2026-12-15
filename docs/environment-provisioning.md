@@ -443,13 +443,41 @@ engine calls, including conversion failure, reuse and submission verification.
 
 ## Reuse, records and failures
 
-A stable installation fingerprint covers the resolved implementation, dependency-lock
-contents, host platform and pinned UV version. Application execution environments also
-include the submitting application/version. Role names and specifiers are separate
-bindings, so identical installations can serve several roles. `ROOT/envs/uv-FINGERPRINT`
-is independent of any one role name. `env list` shows each registration's fingerprint in
-a `Fingerprint` column, and `env show` includes it as a `fingerprint` row; both show
-`-` for environments that were not provisioned.
+A stable installation fingerprint is the first 20 lowercase hexadecimal characters
+of the SHA-256 digest of a JSON identity record serialized with sorted keys. The record
+includes:
+
+- **Method and implementation:** the selected provisioning method, implementation
+  class, and implementation version.
+- **Definition:** the resolved implementation settings that affect the installation.
+  For UV environments this includes the Python version and setup commands; requirements
+  are represented by the lock digest below. Platform selectors and
+  `python_versions` support metadata are not identity inputs.
+- **Host:** the operating system and machine architecture.
+- **Dependency lock:** the SHA-256 digest of the lock-file bytes, or `null` when the
+  implementation has no lock.
+- **Provisioning tool:** the pinned tool version, when applicable (for example, UV).
+- **Application versions:** the HPCFlow and submitting-application versions when
+  application verification is enabled; otherwise this field is `null`.
+- **Application packages:** selected HPCFlow/application package identities when
+  supplied. A PyPI package identity contains its canonical name, version and source;
+  a wheel identity also contains the wheel's SHA-256 digest.
+- **Editable sources:** for selected editable overrides, each package name and source
+  path.
+
+Fields that do not distinguish the installed contents are left out: environment names,
+specifiers, source catalogue path, and UV's import-check and verification settings.
+With `--all-python`, compatible environments can share one installation; its identity
+uses the target Python version and the SHA-256 digest of the resolved combined lock,
+along with the applicable non-lock identity fields. With `--use-current`, the active
+interpreter path is also part of the identity, and application package identities are
+omitted because those packages are already present in that environment.
+
+Role names and specifiers are separate bindings, so identical installations can serve
+several roles. `ROOT/envs/uv-FINGERPRINT` is independent of any one role name.
+`env list` shows each registration's fingerprint in a `Fingerprint` column, and
+`env show` includes it as a `fingerprint` row; both show `-` for environments that were
+not provisioned.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation
