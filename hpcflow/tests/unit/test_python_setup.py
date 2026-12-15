@@ -1,3 +1,5 @@
+from pathlib import Path
+import sys
 from unittest.mock import Mock
 
 from click.testing import CliRunner
@@ -6,6 +8,7 @@ import pytest
 from hpcflow.app import app as hf
 from hpcflow.sdk.cli import _make_env_CLI
 from hpcflow.sdk.core.errors import EnvironmentAlreadyExists
+from hpcflow.sdk.utils.envs import python_path_setup
 
 
 @pytest.fixture
@@ -26,6 +29,14 @@ def test_repeated_setup_preserves_files(python_setup, monkeypatch, capsys):
     save.assert_not_called()
     assert path.read_bytes() == original
     assert hf.config.config_file_contents == configuration
+
+
+def test_python_setup_puts_selected_interpreter_on_path(python_setup) -> None:
+    python = hf.env_configure_python(save=True)[0]
+    command = python.executables.get("repl").instances[0].command
+    path_entry = python_path_setup(hf.config.default_shell, Path(sys.executable))
+    assert str(sys.executable) in command
+    assert path_entry in (python.setup or ())
 
 
 @pytest.mark.parametrize("change", ["setup", "executable", "secrets"])

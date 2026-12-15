@@ -10,6 +10,7 @@ import copy
 import enum
 import json
 import shutil
+import sys
 from functools import wraps
 from importlib import resources, import_module
 import os
@@ -46,7 +47,12 @@ from hpcflow.sdk.core.utils import (
 from hpcflow.sdk import sdk_classes, sdk_funcs, get_SDK_logger
 from hpcflow.sdk.config import Config, ConfigFile
 from hpcflow.sdk.core import ALL_TEMPLATE_FORMATS
-from hpcflow.sdk.utils.envs import get_env_py_exe, norm_env_setup
+from hpcflow.sdk.utils.envs import (
+    get_env_py_exe,
+    get_python_executables,
+    norm_env_setup,
+    python_path_setup,
+)
 from hpcflow.sdk.utils.files import (
     copy_file_or_dir,
     delete_file_or_dir,
@@ -4079,7 +4085,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             env, env_source_file=env_source_file, file_name=file_name, replace=replace
         )
 
-    def __get_envs(
+    def _get_envs(
         self,
         id: int | list[int] | None = None,
         *,
@@ -4092,7 +4098,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         list, sorted by name and then specifiers), a name, or a label (and potentially,
         specifiers).
 
-        Multiple environments may be returned only if `label` is specified.
+        An ID list or a label can select multiple environments.
         """
         specifiers = specifiers or {}
         if sum(arg is not None for arg in (id, name, label)) != 1:
@@ -4171,7 +4177,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         environments with a particular setup label and specifiers.
 
         """
-        envs = self.__get_envs(id=id, name=name, label=label, specifiers=specifiers)
+        envs = self._get_envs(id=id, name=name, label=label, specifiers=specifiers)
         updated = self._remove_envs_from_files(envs)
         num_envs = len(envs)
         print(
@@ -4417,19 +4423,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             raise ValueError("No Python environments to set up!")
         shell = shell or DEFAULT_SHELL_NAMES[os.name]
         setup = norm_env_setup(setup)
-        executables = [
-            self.Executable(
-                label="python_script",
-                instances=[
-                    self.ExecutableInstance(
-                        command=(f'{get_env_py_exe(shell)} "<<script_path>>" <<args>>'),
-                        num_cores=1,
-                        parallel_mode=None,
-                    ),
-                ],
-            ),
-        ]
+        executables = get_python_executables(self, get_env_py_exe(shell))
         setup = self.get_env_setup(shell) if use_current else setup
+        setup.append(python_path_setup(shell, Path(sys.executable)))
         environments = []
         names_py = ["python"] if python_env else []
         for name in sorted(set([*names_py, *(names if names else [])])):
@@ -4568,7 +4564,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         Print one or more environment definitions.
         """
         panels = []
-        for env in self.__get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(id=id, name=name, label=label, specifiers=specifiers):
             execs = env.executables
             tab = Table(show_header=False, box=None)
             tab.add_column()
@@ -4623,7 +4619,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         Retrieve the value of a particular attribute for one or more environments.
         """
         out = []
-        for env in self.__get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(id=id, name=name, label=label, specifiers=specifiers):
             out.append(getattr(env, attribute))
         return tuple(out)
 

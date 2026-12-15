@@ -126,7 +126,9 @@ def test_plan_is_stable_and_dry_run_has_no_writes(manifest, tmp_path, modifiable
         ("Darwin", None, True),
     ],
 )
-def test_uv_glibc_preflight(manifest, tmp_path, monkeypatch, system, reported, compatible):
+def test_uv_glibc_preflight(
+    manifest, tmp_path, monkeypatch, system, reported, compatible
+):
     root = tmp_path / "managed"
     monkeypatch.setattr(uv.platform, "system", lambda: system)
     probe = Mock(return_value=reported)
@@ -135,7 +137,9 @@ def test_uv_glibc_preflight(manifest, tmp_path, monkeypatch, system, reported, c
     probe.assert_not_called()
 
     data = read_YAML_file(manifest)
-    data["environments"]["provision_test_env"]["implementations"]["uv"]["min_glibc"] = "2.28"
+    data["environments"]["provision_test_env"]["implementations"]["uv"][
+        "min_glibc"
+    ] = "2.28"
     write_YAML_file(data, manifest)
     if compatible:
         plan = hf.provision_environments(manifest, root=root, dry_run=True)[0]
@@ -316,7 +320,9 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
         value in stale["reprovision_command"] for value in ("--specifier", "site", "test")
     )
     command = stale["reprovision_command"]
-    assert ("'--method' 'uv' '--with-method-specifier'" in command) == with_method_specifier
+    assert (
+        "'--method' 'uv' '--with-method-specifier'" in command
+    ) == with_method_specifier
     result = CliRunner().invoke(cli, ["status"])
     assert f"(hpcflow 0.0.0 -> {hf.version};" in result.output
     result = CliRunner().invoke(cli, ["status", "--json"])
@@ -545,7 +551,9 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
     )
     assert readable.exit_code == 0, readable.output
     assert "Provisioning plan:" in readable.output
-    assert re.search(r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", readable.output)
+    assert re.search(
+        r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", readable.output
+    )
     assert "Provisioning completed successfully" not in readable.output
     result = runner.invoke(
         _make_env_CLI(hf)[0],
@@ -565,7 +573,12 @@ def test_cli_provision_summary_and_json(manifest, tmp_path, installation):
     cli, _ = _make_env_CLI(hf)
     runner = CliRunner()
     args = [
-        "provision", "--source", str(manifest), "--all", "--root", str(tmp_path / "managed")
+        "provision",
+        "--source",
+        str(manifest),
+        "--all",
+        "--root",
+        str(tmp_path / "managed"),
     ]
     created = runner.invoke(cli, args)
     assert created.exit_code == 0, created.output
@@ -886,7 +899,12 @@ def test_micromamba_creates_reuses_and_checks_application(
     assert any("pip" in command and "install" in command for command in commands)
     assert probe.call_count == 1
     saved = hf.envs.get(name="conda_python")
-    assert {exe.label for exe in saved.executables} == {"python_script", "solver"}
+    assert {exe.label for exe in saved.executables} == {"python_script", "repl", "solver"}
+    assert (
+        saved.executables.get("python_script")
+        .instances[0]
+        .command.startswith(saved.executables.get("repl").instances[0].command + " ")
+    )
     assert "micromamba activate" in "\n".join(saved.setup or ())
     assert first[0]["resolution"]["installation"]["method"] == "micromamba"
     again = hf.provision_environments(source, method="micromamba", root=root)
@@ -941,9 +959,7 @@ def test_micromamba_installs_hashed_python_lock_and_fingerprints_it(
 ):
     source, _ = micromamba_manifest
     requirements = tmp_path / "python.txt"
-    requirements.write_text(
-        "demo==1 --hash=sha256:abc\n", encoding="utf-8", newline="\n"
-    )
+    requirements.write_text("demo==1 --hash=sha256:abc\n", encoding="utf-8", newline="\n")
     data = read_YAML_file(source)
     data["environments"]["conda_python"]["implementations"]["micromamba"][
         "requirements"
@@ -977,13 +993,11 @@ def test_micromamba_installs_hashed_python_lock_and_fingerprints_it(
     assert "--no-deps" in locked
     assert locked[locked.index("--only-binary") + 1] == ":all:"
     assert commands.index(locked) < next(
-        idx for idx, command in enumerate(commands) if any(
-            item.endswith(".whl") for item in command
-        )
+        idx
+        for idx, command in enumerate(commands)
+        if any(item.endswith(".whl") for item in command)
     )
-    requirements.write_text(
-        "demo==2 --hash=sha256:def\n", encoding="utf-8", newline="\n"
-    )
+    requirements.write_text("demo==2 --hash=sha256:def\n", encoding="utf-8", newline="\n")
     second = hf.provision_environments(source, dry_run=True, root=root)[0]
     assert second["fingerprint"] != first["fingerprint"]
 
@@ -1006,9 +1020,7 @@ def test_micromamba_checks_conda_and_python_lock_overlap(
         encoding="utf-8",
     )
     data = read_YAML_file(source)
-    implementation = data["environments"]["conda_python"]["implementations"][
-        "micromamba"
-    ]
+    implementation = data["environments"]["conda_python"]["implementations"]["micromamba"]
     implementation["requirements"] = "python.txt"
     implementation["verify_application"] = False
     write_YAML_file(data, source)
@@ -1036,9 +1048,7 @@ def test_micromamba_checks_conda_and_python_lock_overlap(
 
 
 @pytest.mark.parametrize("contents", ["-r other.txt\n", "hpcflow==1\n"])
-def test_micromamba_rejects_invalid_python_lock(
-    micromamba_manifest, tmp_path, contents
-):
+def test_micromamba_rejects_invalid_python_lock(micromamba_manifest, tmp_path, contents):
     source, _ = micromamba_manifest
     (tmp_path / "python.txt").write_text(contents, encoding="utf-8")
     data = read_YAML_file(source)
@@ -1087,9 +1097,7 @@ def test_micromamba_checks_native_commands_on_install_and_reuse(
 ):
     source, _ = micromamba_manifest
     data = read_YAML_file(source)
-    implementation = data["environments"]["conda_python"]["implementations"][
-        "micromamba"
-    ]
+    implementation = data["environments"]["conda_python"]["implementations"]["micromamba"]
     implementation["verify_application"] = False
     implementation["check_commands"] = [["solver", "--help"]]
     write_YAML_file(data, source)
@@ -1158,9 +1166,7 @@ def test_micromamba_supports_locks_without_python(
 ):
     source, _ = micromamba_manifest
     data = read_YAML_file(source)
-    implementation = data["environments"]["conda_python"]["implementations"][
-        "micromamba"
-    ]
+    implementation = data["environments"]["conda_python"]["implementations"]["micromamba"]
     implementation["python_environment"] = False
     write_YAML_file(data, source)
     with pytest.raises(provision.ProvisioningError, match="without Python cannot"):
@@ -1486,9 +1492,7 @@ def test_alias_catalogue_and_site_selection(catalogue_package, tmp_path, monkeyp
     )
     assert provision.plan_environments(hf, site, names=["parser_env"])[0].name == "parser"
     with pytest.raises(provision.ProvisioningError, match="Multiple equivalent"):
-        provision.plan_environments(
-            hf, requirements={"parser": {}, "parser_env": {}}
-        )
+        provision.plan_environments(hf, requirements={"parser": {}, "parser_env": {}})
 
 
 def test_provision_alias_replaces_legacy_definition(manifest, tmp_path, monkeypatch):
@@ -1497,7 +1501,10 @@ def test_provision_alias_replaces_legacy_definition(manifest, tmp_path, monkeypa
 
     monkeypatch.setattr(hf, "environment_name_suffix", "_env")
     result = hf.provision_environments(
-        manifest, names=["provision_test_env"], prefer=["import"], root=tmp_path / "managed"
+        manifest,
+        names=["provision_test_env"],
+        prefer=["import"],
+        root=tmp_path / "managed",
     )
     assert result[0]["name"] == "provision_test"
     matches = hf.envs.get_all(name="provision_test_env")
@@ -2022,8 +2029,14 @@ def test_site_uv_reuses_builtin_stack_and_adds_native_executables(
     assert plan.requirements == b"demo==1 --hash=sha256:abc\n"
     assert plan.implementation["requirements"] == "builtin://locks/python.txt"
     environment = plan.provider.get_environment(plan.prefix)
-    assert {item.label for item in environment.executables} == {"python_script", "solver"}
-    assert environment.setup == ("module load solver",)
+    assert {item.label for item in environment.executables} == {
+        "python_script",
+        "repl",
+        "solver",
+    }
+    assert environment.setup is not None
+    assert environment.setup[0] == "module load solver"
+    assert "PATH" in environment.setup[1]
     assert (
         environment.executables.get(label="solver").instances[0].command
         == "solver --input data"
@@ -2053,6 +2066,28 @@ def test_uv_extra_executable_cannot_replace_managed_python(catalogue_package):
     )
     with pytest.raises(ValueError, match="cannot replace python_script"):
         provider.prepare("site.yaml", {})
+
+
+def test_uv_preserves_an_explicit_repl(catalogue_package, tmp_path: Path) -> None:
+    provider = uv.UVProvisioner(
+        hf,
+        "custom",
+        {},
+        {
+            "base_installation": "shared-python",
+            "executables": [
+                {
+                    "label": "repl",
+                    "instances": [
+                        {"command": "ipython", "num_cores": 1, "parallel_mode": None}
+                    ],
+                }
+            ],
+        },
+    )
+    provider.prepare("site.yaml", {})
+    environment = provider.get_environment(tmp_path)
+    assert environment.executables.get("repl").instances[0].command == "ipython"
 
 
 def test_unknown_uv_base_installation_is_rejected(catalogue_package):
@@ -2091,9 +2126,7 @@ def python_suite(tmp_path):
             "plot_env": uv_env("plot.txt"),
             "new_env": uv_env("new.txt"),
             "old_env": uv_env("old.txt", "3.11", ["3.11"]),
-            "native_env": {
-                "implementations": {"import": {"source": "recipes.yaml"}}
-            },
+            "native_env": {"implementations": {"import": {"source": "recipes.yaml"}}},
         },
     }
     path = tmp_path / "suite.yaml"

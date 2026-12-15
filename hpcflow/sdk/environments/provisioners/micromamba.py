@@ -468,11 +468,7 @@ class MicromambaProvisioner(UVProvisioner):
             specifiers=self.specifiers,
             setup=[*(environment.setup or ()), hook, activate],
             setup_label=self.method,
-            executables=[
-                executable
-                for executable in environment.executables
-                if self.python_environment or executable.label != "python_script"
-            ],
+            executables=list(environment.executables),
         )
 
     def install(

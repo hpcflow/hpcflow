@@ -15,6 +15,7 @@ import tempfile
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence
 
 from hpcflow.sdk.submission.shells import get_shell
+from hpcflow.sdk.utils.envs import environment_shell_script
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -184,16 +185,8 @@ def run_command(
         shlex.quote(arg) if shell == "bash" else "'" + arg.replace("'", "''") + "'"
         for arg in command
     )
-    if shell == "bash":
-        contents = "set -e\n" + "\n".join(setup) + "\n" + quoted
-    else:
-        contents = "$ErrorActionPreference='Stop'\n$LASTEXITCODE=0\n"
-        contents += "\nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n".join(setup)
-        contents += (
-            "\nif ($LASTEXITCODE) {exit $LASTEXITCODE}\n& "
-            + quoted
-            + "\nexit $LASTEXITCODE\n"
-        )
+    command_line = quoted if shell == "bash" else "& " + quoted
+    contents = environment_shell_script(shell, setup, command_line)
     shell_settings = app.config.shells.get(shell)
     settings = shell_settings["defaults"] if shell_settings is not None else {}
     with tempfile.TemporaryDirectory(dir=root, prefix="launch-") as temporary:

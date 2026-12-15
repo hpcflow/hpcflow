@@ -25,6 +25,7 @@ from .base import (
 )
 from .. import applications
 from hpcflow.sdk.environment_checks import check_python_environment
+from hpcflow.sdk.utils.envs import get_python_executables, python_path_setup
 from hpcflow.sdk.utils.files import remove_tree
 
 if TYPE_CHECKING:
@@ -202,6 +203,11 @@ class UVProvisioner(EnvironmentProvisioner):
         return prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
     @property
+    def python_environment(self) -> bool:
+        """Whether this installation provides a Python interpreter."""
+        return True
+
+    @property
     def verify_application(self) -> bool:
         return self.definition.get("verify_application", True)
 
@@ -237,7 +243,9 @@ class UVProvisioner(EnvironmentProvisioner):
         except (ValueError, OSError):
             reported = None  # The host libc does not provide CS_GNU_LIBC_VERSION.
         match = re.fullmatch(r"glibc ([0-9]+)\.([0-9]+)(?:\.[0-9]+)*", reported or "")
-        if match and tuple(map(int, match.groups())) >= tuple(map(int, minimum.split("."))):
+        if match and tuple(map(int, match.groups())) >= tuple(
+            map(int, minimum.split("."))
+        ):
             return
         detected = f"reported {reported!r}" if reported else "could not identify glibc"
         raise ValueError(
@@ -386,24 +394,23 @@ class UVProvisioner(EnvironmentProvisioner):
             if shell == "bash"
             else "& '" + str(python).replace("'", "''") + "'"
         )
+        extra = self._additional_executables()
+        python_executables = (
+            get_python_executables(
+                self.app, command, include_repl=all(exe.label != "repl" for exe in extra)
+            )
+            if self.python_environment
+            else []
+        )
+        setup = list(self.definition.get("setup", []))
+        if self.python_environment:
+            setup.append(python_path_setup(shell, python))
         return self.app.Environment(
             name=self.name,
             specifiers=self.specifiers,
-            setup=self.definition.get("setup", []),
+            setup=setup,
             setup_label=self.method,
-            executables=[
-                self.app.Executable(
-                    label="python_script",
-                    instances=[
-                        self.app.ExecutableInstance(
-                            command=command + ' "<<script_path>>" <<args>>',
-                            num_cores=1,
-                            parallel_mode=None,
-                        )
-                    ],
-                ),
-                *self._additional_executables(),
-            ],
+            executables=[*python_executables, *extra],
         )
 
     def pip_command(self, prefix: Path, uv: Path | None, *args: str) -> list[str]:

@@ -258,6 +258,35 @@ without a provisioning section import configuration only and report that explici
 Supported methods are UV, micromamba (for explicit platform locks), Docker,
 Apptainer, Singularity and recipe import.
 
+### Try a registered environment interactively
+
+```console
+matflow env list
+matflow env repl 0
+matflow env shell 0
+matflow env repl -n python
+matflow env repl -n julia -s version 1.13.4
+matflow env shell -n julia -s version 1.13.4
+```
+
+`env repl` runs the selected environment's setup and its serial `repl` executable
+in the current terminal. `env shell` instead opens an interactive Bash or
+PowerShell session after applying that environment's setup; type `exit` to
+return. Provisioned Python environments put their managed interpreter first on
+`PATH`, so `python` resolves to the selected environment in that shell. This also
+works for older registrations that recorded the verified Python interpreter but
+did not set `PATH`. If the recorded interpreter is missing, repeat the original
+provisioning command with `--replace`. Neither interactive command submits a job
+or installs software.
+
+Both commands select one environment by ID (from `env list`), name (`-n`), or
+setup label (`-l`). With a name or label, repeat `-s KEY VALUE` to select a
+variant, such as `-s method micromamba` for a registration created with
+`--with-method-specifier`.
+
+For an older registration without a `repl` executable, repeat the original
+provisioning or Python setup command with `--replace`.
+
 ## Application-owned catalogues
 
 By default an application ships these resources:

@@ -1,9 +1,10 @@
 import json
 import os
 from pathlib import Path
+from contextlib import nullcontext
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 from click.testing import CliRunner
 import pytest
@@ -172,6 +173,212 @@ def test_shell_configuration_is_used(check_environment, monkeypatch):
     with pytest.raises(PythonEnvironmentCheckError):
         hf.check_python_env()
     shell_factory.assert_called_once_with(shell_name, executable="custom-shell")
+
+
+@requires_python_installation
+def test_repl_cli_launches_selected_python_with_setup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    shell = hf.config.default_shell
+    python = _quote(sys.executable, shell)
+    code = _quote(
+        "import os, sys; print(os.environ['HPCFLOW_REPL_TEST']); "
+        "print(os.getcwd()); sys.exit(23)",
+        shell,
+    )
+    if shell == "powershell":
+        command = f"& {python} -c {code}"
+        setup = "$env:HPCFLOW_REPL_TEST = 'from setup'"
+    else:
+        command = f"{python} -c {code}"
+        setup = "export HPCFLOW_REPL_TEST='from setup'"
+    environment = hf.Environment(
+        name="sandbox_python",
+        specifiers={"method": "uv"},
+        setup=[setup],
+        executables=[
+            hf.Executable(
+                label="repl",
+                instances=[
+                    hf.ExecutableInstance(
+                        command=command, num_cores=1, parallel_mode=None
+                    )
+                ],
+            )
+        ],
+    )
+    other = hf.Environment(name=environment.name, specifiers={"method": "micromamba"})
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList([other, environment]))
+    cli, _ = _make_env_CLI(hf)
+    args = ["repl", "-n", environment.name]
+    ambiguous = CliRunner().invoke(cli, args)
+    assert ambiguous.exit_code == 1
+    assert "Select an environment with --specifier" in ambiguous.output
+
+    result = CliRunner().invoke(cli, [*args, "-s", "method", "uv"])
+    assert result.exit_code == 23, result.output
+    output = capfd.readouterr().out
+    assert "from setup" in output
+    assert str(tmp_path) in output
+
+    if shell == "powershell":
+        environment.setup = ("& cmd.exe /c exit 17",)
+    else:
+        environment.setup = ("(exit 17)",)
+    failed = CliRunner().invoke(cli, [*args, "-s", "method", "uv"])
+    assert failed.exit_code == 17, failed.output
+    assert str(tmp_path) not in capfd.readouterr().out
+
+
+def test_repl_cli_reports_missing_label(check_environment) -> None:
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["repl", "-n", check_environment.name])
+    assert result.exit_code == 1
+    assert "has no 'repl' executable" in result.output
+    assert "--replace" in result.output
+
+
+@pytest.mark.parametrize("selector", [["0"], ["-l", "shared", "-s", "site", "local"]])
+def test_repl_cli_selects_environment_by_id_or_label(
+    monkeypatch: pytest.MonkeyPatch, selector: list[str]
+) -> None:
+    selected = hf.Environment(
+        name="a_env", setup_label="shared", specifiers={"site": "local"}
+    )
+    other = hf.Environment(name="z_env", setup_label="shared")
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList([other, selected]))
+    launch = Mock(return_value=0)
+    monkeypatch.setattr("hpcflow.sdk.utils.envs.run_environment_repl", launch)
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["repl", *selector])
+    assert result.exit_code == 0, result.output
+    launch.assert_called_once_with(hf, selected)
+
+
+def test_repl_cli_rejects_ambiguous_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    environments = [
+        hf.Environment(name=name, setup_label="shared") for name in ("a_env", "z_env")
+    ]
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList(environments))
+    launch = Mock()
+    monkeypatch.setattr("hpcflow.sdk.utils.envs.run_environment_repl", launch)
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["repl", "--label", "shared"])
+    assert result.exit_code == 1
+    assert "matches more than one environment" in result.output
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        ["0"],
+        ["-n", "a_env"],
+        ["-l", "shared", "-s", "site", "local"],
+    ],
+)
+def test_shell_cli_uses_environment_identifiers(
+    monkeypatch: pytest.MonkeyPatch, selector: list[str]
+) -> None:
+    selected = hf.Environment(
+        name="a_env", setup_label="shared", specifiers={"site": "local"}
+    )
+    other = hf.Environment(name="z_env", setup_label="shared")
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList([other, selected]))
+    launch = Mock(return_value=23)
+    monkeypatch.setattr("hpcflow.sdk.utils.envs.run_environment_shell", launch)
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["shell", *selector])
+    assert result.exit_code == 23, result.output
+    launch.assert_called_once_with(hf, selected)
+
+
+def test_shell_cli_rejects_ambiguous_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    environments = [
+        hf.Environment(name=name, setup_label="shared") for name in ("a_env", "z_env")
+    ]
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList(environments))
+    launch = Mock()
+    monkeypatch.setattr("hpcflow.sdk.utils.envs.run_environment_shell", launch)
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["shell", "--label", "shared"])
+    assert result.exit_code == 1
+    assert "matches more than one environment" in result.output
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize("registration", ["custom", "legacy", "current"])
+def test_run_environment_shell_starts_interactive_child(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, registration: str
+) -> None:
+    import hpcflow.sdk.utils.envs as envs
+
+    shell = hf.config.default_shell
+    python = Path(sys.executable)
+    path_step = envs.python_path_setup(shell, python)
+    setup = ["echo setup-ran"]
+    if registration == "current":
+        setup.append(path_step)
+    provisioning = (
+        None
+        if registration == "custom"
+        else {"verification": {"python_executable": str(python)}}
+    )
+    environment = hf.Environment(
+        name="shell_test", setup=setup, provisioning=provisioning
+    )
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.wait.return_value = 0
+    launch = Mock(return_value=process)
+    monkeypatch.setattr(envs.subprocess, "Popen", launch)
+    monkeypatch.setattr(
+        envs.tempfile,
+        "TemporaryDirectory",
+        lambda **kwargs: nullcontext(str(tmp_path)),
+    )
+
+    assert envs.run_environment_shell(hf, environment) == 0
+    command, options = launch.call_args
+    arguments = command[0]
+    script = Path(arguments[-1]).read_text(
+        encoding="utf-8-sig" if shell == "powershell" else "utf-8"
+    )
+    assert options["env"] == os.environ
+    assert "echo setup-ran" in script
+    if registration == "custom":
+        assert path_step not in script
+    else:
+        assert script.count(path_step) == 1
+        assert script.index(path_step) > script.index("echo setup-ran")
+    assert environment.setup == tuple(setup)
+    if shell == "powershell":
+        assert arguments[-3:] == ["-NoExit", "-File", arguments[-1]]
+    else:
+        assert "exec " in script and "-i" in script
+    process.wait.assert_called_once_with()
+
+
+def test_shell_cli_reports_missing_verified_python(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    python = tmp_path / "deleted env" / "python"
+    environment = hf.Environment(
+        name="old_python",
+        provisioning={"verification": {"python_executable": str(python)}},
+    )
+    monkeypatch.setattr(hf, "_environments", hf.EnvironmentsList([environment]))
+    launch = Mock()
+    monkeypatch.setattr("hpcflow.sdk.utils.envs.subprocess.Popen", launch)
+    cli, _ = _make_env_CLI(hf)
+
+    result = CliRunner().invoke(cli, ["shell", "0"])
+
+    assert result.exit_code == 1
+    assert "verified Python interpreter" in result.output
+    assert "--replace" in result.output
+    launch.assert_not_called()
 
 
 def test_python_check_cli_json_and_options(monkeypatch):

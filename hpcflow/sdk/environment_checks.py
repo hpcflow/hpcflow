@@ -17,6 +17,7 @@ import psutil
 
 from hpcflow import __version__ as engine_version
 from hpcflow.sdk.submission.shells import get_shell
+from hpcflow.sdk.utils.envs import environment_shell_script
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -221,22 +222,8 @@ def check_python_environment(
             raise PythonEnvironmentCheckError(
                 "Unresolved placeholders in the python_script command."
             )
-        if shell_name == "bash":
-            contents = (
-                "set -e\n" + "\n".join(environment.setup or ()) + "\n" + command + "\n"
-            )
-            suffix = ".sh"
-        else:
-            guard = "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n"
-            contents = "$ErrorActionPreference = 'Stop'\n$LASTEXITCODE = 0\n"
-            contents += (
-                guard.join(environment.setup or ())
-                + guard
-                + command
-                + "\nexit $LASTEXITCODE\n"
-            )
-            suffix = ".ps1"
-        launcher = directory / ("check" + suffix)
+        contents = environment_shell_script(shell_name, environment.setup or (), command)
+        launcher = directory / ("check" + shell_interface.JS_EXT)
         launcher.write_text(contents, encoding="utf-8")
         try:
             returncode, stderr = _run(

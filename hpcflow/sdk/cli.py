@@ -97,6 +97,7 @@ from hpcflow.sdk.submission.schedulers.sge import SGEPosix
 if TYPE_CHECKING:
     from typing import Literal
     from .app import BaseApp
+    from .core.environment import Environment
 
 #: Standard option
 string_option = click.option(
@@ -2601,6 +2602,7 @@ def _make_env_CLI(app: BaseApp):
                 return
             if show_choices:
                 from hpcflow.sdk.environments.catalogue import describe_catalogue
+
                 rows = describe_catalogue(
                     app, source, names=names, variables=dict(variables), remote=remote
                 )
@@ -2851,6 +2853,104 @@ def _make_env_CLI(app: BaseApp):
         """List available environments."""
         app.print_envs()
 
+    def select_single_environment(
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+    ) -> Environment:
+        from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
+
+        specs = dict(specifier)
+        if len(specs) != len(specifier):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        if name is not None and {"name", "access_attribute_value"} & specs.keys():
+            raise click.BadParameter("Choose the environment name with --name.")
+        try:
+            environments = app._get_envs(id=id, name=name, label=label, specifiers=specs)
+        except ObjectListMultipleMatchError as exc:
+            raise click.ClickException(
+                f"{exc} Select an environment with --specifier or its ID from `env list`."
+            ) from exc
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if not environments:
+            raise click.ClickException(
+                f"No environment matches label {label!r} and specifiers {specs!r}. "
+                "Use `env list` to see available environments."
+            )
+        if len(environments) > 1:
+            raise click.ClickException(
+                f"Label {label!r} matches more than one environment. "
+                "Select an environment by ID or name."
+            )
+        return environments[0]
+
+    @env.command("repl")
+    @click.argument("id", type=int, required=False)
+    @click.option("-n", "--name", help="Name of a registered environment.")
+    @click.option("-l", "--label", help="Setup label of a registered environment.")
+    @click.option(
+        "-s",
+        "--specifier",
+        nargs=2,
+        multiple=True,
+        help="Select a variant by key and value.",
+    )
+    @click.pass_context
+    def environment_repl(
+        ctx: click.Context,
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+    ) -> None:
+        """Open the interactive interpreter for a single environment.
+
+        Use an ID from `env list`, --name, or --label.
+        """
+        from hpcflow.sdk.utils.envs import run_environment_repl
+
+        environment = select_single_environment(id, name, label, specifier)
+        try:
+            code = run_environment_repl(app, environment)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(
+                f"Could not launch REPL for {environment.name!r}: {exc}"
+            ) from exc
+        ctx.exit(128 - code if code < 0 else code)
+
+    @env.command("shell")
+    @click.argument("id", type=int, required=False)
+    @click.option("-n", "--name", help="Name of a registered environment.")
+    @click.option("-l", "--label", help="Setup label of a registered environment.")
+    @click.option(
+        "-s",
+        "--specifier",
+        nargs=2,
+        multiple=True,
+        help="Select a variant by key and value.",
+    )
+    @click.pass_context
+    def environment_shell(
+        ctx: click.Context,
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+    ) -> None:
+        """Open an interactive shell with the environment's setup applied."""
+        from hpcflow.sdk.utils.envs import run_environment_shell
+
+        environment = select_single_environment(id, name, label, specifier)
+        try:
+            code = run_environment_shell(app, environment)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(
+                f"Could not open a shell for {environment.name!r}: {exc}"
+            ) from exc
+        ctx.exit(128 - code if code < 0 else code)
+
     @env.command("show")
     @click.argument("id", required=False)
     @click.option("-n", "--name")
@@ -3055,7 +3155,7 @@ def _make_env_CLI(app: BaseApp):
         file_name: str,
         replace: bool,
     ):
-        """Configure environments with `python_script` executables."""
+        """Configure environments with `python_script` and `repl` executables."""
         app.env_configure_python(
             names=name,
             use_current=use_current,
