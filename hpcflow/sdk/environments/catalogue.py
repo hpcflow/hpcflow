@@ -113,6 +113,16 @@ def _load_catalogue(
     return document, source, selections
 
 
+def _environment_names(app: BaseApp, values: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name, value in values.items():
+        canonical = app.canonical_environment_name(name)
+        if canonical in result:
+            raise ValueError(f"Multiple equivalent environment names: {canonical!r}.")
+        result[canonical] = value
+    return result
+
+
 def select_definitions(
     app: BaseApp,
     source: str,
@@ -127,10 +137,18 @@ def select_definitions(
     so excluded environments do not require their variables.
     """
     document, source, selections = _load_catalogue(app, source, variables)
-    environments = mapping(document.get("environments"), "environments")
+    environments = _environment_names(
+        app, mapping(document.get("environments"), "environments")
+    )
+    if selections is not None:
+        selections = _environment_names(app, selections)
+    requirements = _environment_names(app, requirements)
     installations = mapping(document.get("installations", {}), "installations")
     available = selections if selections is not None else environments
-    requested = list(names or requirements or available)
+    requested = [
+        app.canonical_environment_name(name)
+        for name in (names or requirements or available)
+    ]
     if set(requirements) - set(requested):
         raise ValueError("Requirements must refer to selected environment names.")
     unknown = set(requested) - available.keys()
@@ -229,10 +247,18 @@ def describe_catalogue(
     """List choices without evaluating recipes, reading locks or running tools."""
     source = str(app.resolve_import_path(source, remote=remote))
     document, source, selections = _load_catalogue(app, source, variables or {})
-    environments = mapping(document.get("environments"), "environments")
+    environments = _environment_names(
+        app, mapping(document.get("environments"), "environments")
+    )
+    if selections is not None:
+        selections = _environment_names(app, selections)
     installations = mapping(document.get("installations", {}), "installations")
     available = selections if selections is not None else environments
-    requested = list(names or available)
+    requested = list(
+        dict.fromkeys(
+            app.canonical_environment_name(name) for name in (names or available)
+        )
+    )
     unknown = set(requested) - available.keys()
     if unknown:
         raise ValueError(f"Unknown provisioning environments: {sorted(unknown)}")

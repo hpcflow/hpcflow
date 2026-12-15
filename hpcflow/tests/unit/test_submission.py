@@ -349,6 +349,37 @@ def test_raise_missing_env(tmp_path) -> None:
         wk.add_submission()
 
 
+@pytest.mark.parametrize(
+    ("schema_name", "registered_name"),
+    [("solver_env", "solver"), ("solver", "solver_env")],
+)
+def test_submission_resolves_environment_alias(
+    tmp_path, reload_template_components, monkeypatch, schema_name, registered_name
+) -> None:
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    hf.envs.add_object(hf.Environment(name=registered_name, specifiers={"version": "1"}))
+    schema = hf.TaskSchema(
+        objective="alias_submission",
+        actions=[hf.Action(environments=[hf.ActionEnvironment(schema_name)])],
+    )
+    template = hf.WorkflowTemplate(
+        name="alias_submission",
+        environments={"solver": {"version": "1"}},
+        tasks=[hf.Task(schema=schema)],
+    )
+    workflow = hf.Workflow.from_template(template, path=tmp_path)
+    submission = workflow.add_submission(status=False)
+    assert submission is not None
+    assert (
+        submission.environments.get(name=schema_name, version="1").name == registered_name
+    )
+    reopened = hf.Workflow(workflow.path)
+    assert (
+        reopened.submissions[0].environments.get(name=schema_name, version="1").name
+        == registered_name
+    )
+
+
 def test_custom_env_and_executable(tmp_path, reload_template_components) -> None:
     env_name = "my_hpcflow_env"
     exec_label = "my_exec_name"

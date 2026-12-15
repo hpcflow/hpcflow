@@ -134,7 +134,9 @@ def _read_recipe(
         recipe
         for recipe in recipes
         if isinstance(recipe, dict)
-        and recipe.get("name") == name
+        and isinstance(recipe.get("name"), str)
+        and app.canonical_environment_name(recipe["name"])
+        == app.canonical_environment_name(name)
         and (recipe.get("specifiers") or {}) == specifiers
     ]
     if len(matches) != 1:
@@ -142,7 +144,8 @@ def _read_recipe(
             f"Import source must contain exactly one recipe for {name!r} and its specifiers."
         )
 
-    return _mapping(substitute(matches[0], variables), "Imported recipe")
+    recipe = _mapping(substitute(matches[0], variables), "Imported recipe")
+    return {**recipe, "name": app.canonical_environment_name(name)}
 
 
 def plan_environments(
@@ -738,14 +741,17 @@ def apply_plan(
     if provider is None or provider.app is not app:
         raise ProvisioningError("The plan has no implementation for this application.")
     environment = provider.get_environment(plan.prefix)
-    existing = next(
-        (
-            item
-            for item in app.envs
-            if item.name == plan.name and item.specifiers == plan.specifiers
-        ),
-        None,
-    )
+    existing_matches = [
+        item
+        for item in app.envs.get_all(name=plan.name)
+        if item.specifiers == plan.specifiers
+    ]
+    if len(existing_matches) > 1:
+        raise ProvisioningError(
+            f"Multiple equivalent environments match {plan.name!r} "
+            f"with specifiers {plan.specifiers!r}; resolve the ambiguity first."
+        )
+    existing = existing_matches[0] if existing_matches else None
     same = (
         existing is not None
         and existing == environment

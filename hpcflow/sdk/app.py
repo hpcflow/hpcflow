@@ -75,6 +75,7 @@ from hpcflow.sdk.core.errors import (
     EnvironmentNotFound,
     CannotRemoveBuiltinEnvironment,
 )
+from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 from hpcflow.sdk.core.warnings import DeprecationWarning_, batch_warnings
 
 if TYPE_CHECKING:
@@ -515,6 +516,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
     env_implementation_classes:
         Application-scoped implementation class registrations. Catalogue ``type``
         selectors refer to these names; registrations can extend or override defaults.
+    environment_name_suffix:
+        Optional legacy suffix ignored when matching environment names.
     data_manifest_dir:
         Directory that contains JSON manifest files for the demonstration data
         ("data.json") and built-in program data ("programs.json").
@@ -581,6 +584,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         env_implementation_classes: (
             Mapping[str, type[EnvironmentProvisioner]] | None
         ) = None,
+        environment_name_suffix: str | None = None,
     ):
         SDK_logger.info(f"Generating {self.__class__.__name__} {name!r}.")
 
@@ -605,6 +609,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         #: Package-relative directory containing built-in environment recipes and locks.
         self.env_implementations_dir = env_implementations_dir
         self.env_implementation_classes = dict(env_implementation_classes or {})
+        self.environment_name_suffix = environment_name_suffix
         #: Arguments for pytest.
         self.pytest_args = pytest_args
         #: Directory for scripts.
@@ -679,6 +684,26 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         # config is loaded):
         self._compact_formatter = self.CompactProblemFormatter()
         self._compact_formatter.enable()
+
+    def canonical_environment_name(self, name: str) -> str:
+        """Return the equivalent preferred spelling of an environment name."""
+        suffix = self.environment_name_suffix
+        if suffix:
+            while name.endswith(suffix) and len(name) > len(suffix):
+                name = name[: -len(suffix)]
+        return name
+
+    def environment_name_key(self, name: str, values: Mapping[str, Any]) -> str | None:
+        """Find the unique key equivalent to an environment name."""
+        canonical = self.canonical_environment_name(name)
+        matches = [
+            key for key in values if self.canonical_environment_name(key) == canonical
+        ]
+        if len(matches) > 1:
+            raise ObjectListMultipleMatchError(
+                f"Multiple equivalent environment names match {name!r}: {matches!r}."
+            )
+        return matches[0] if matches else None
 
     @property
     def ElementActionRun(self) -> type[ElementActionRun]:
@@ -1986,7 +2011,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 for env_j in read_YAML_file(e_path):
                     for b_idx, builtin_env in enumerate(list(builtin_envs)):
                         # overwrite builtin envs with user-supplied:
-                        if builtin_env["name"] == env_j["name"]:
+                        if self.canonical_environment_name(
+                            builtin_env["name"]
+                        ) == self.canonical_environment_name(env_j["name"]):
                             builtin_envs.pop(b_idx)
                     envs.append(env_j)
                     env_file_paths[
@@ -4087,6 +4114,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         if name is not None:
             try:
                 return [self.envs.get(name=name, **specifiers)]
+            except ObjectListMultipleMatchError:
+                raise
             except ValueError:
                 raise EnvironmentNotFound(self, name=name, specifiers=specifiers)
         return [
@@ -4203,10 +4232,24 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         env_source = env_source_file or self.config.get("config_directory").joinpath(
             file_name
         )
+        if self.environment_name_suffix:
+            matches = [
+                item
+                for item in self.envs.get_all(name=env.name)
+                if item.specifiers == env.specifiers
+            ]
+            if len(matches) > 1:
+                raise ObjectListMultipleMatchError(
+                    f"Multiple equivalent environments match {env.name!r} "
+                    f"with specifiers {env.specifiers!r}."
+                )
         if env in self.envs:
             if replace:
                 print(f"Replacing existing environment: {env.name} {env.specs_fmt}.")
-                self.remove_env(name=env.name, specifiers=env.specifiers)
+                if self.environment_name_suffix:
+                    self._remove_envs_from_files(matches)
+                else:
+                    self.remove_env(name=env.name, specifiers=env.specifiers)
             else:
                 raise EnvironmentAlreadyExists(env)
         assert isinstance(env_source, Path)
@@ -4294,7 +4337,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             definition
             for definition in definitions
             if isinstance(definition, dict)
-            and definition.get("name") == name
+            and isinstance(definition.get("name"), str)
+            and self.canonical_environment_name(definition["name"])
+            == self.canonical_environment_name(name)
             and isinstance(definition.get("specifiers") or {}, dict)
             and all(
                 (definition.get("specifiers") or {}).get(key) == value
@@ -4407,14 +4452,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 # Check every requested environment before writing any of them.
                 # Environment equality ignores secrets, so compare those explicitly.
                 for env in environments:
-                    existing = next(
-                        (
-                            item
-                            for item in self.envs
-                            if item.name == env.name and item.specifiers == env.specifiers
-                        ),
-                        None,
-                    )
+                    matches = [
+                        item
+                        for item in self.envs.get_all(name=env.name)
+                        if item.specifiers == env.specifiers
+                    ]
+                    if self.environment_name_suffix and len(matches) > 1:
+                        raise ObjectListMultipleMatchError(
+                            f"Multiple equivalent environments match {env.name!r}."
+                        )
+                    existing = next(iter(matches), None)
                     if existing is not None:
                         explicit_destination = env_source_file
                         if (

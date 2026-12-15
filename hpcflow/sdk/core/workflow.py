@@ -480,7 +480,14 @@ class WorkflowTemplate(JSONLike):
                     # no task level envs/presets specified, so merge template-level:
                     if self.environments:
                         app_env_specs_i = {
-                            k: v for k, v in self.environments.items() if k in app_envs
+                            key: self.environments[key]
+                            for name in app_envs
+                            if (
+                                key := self._app.environment_name_key(
+                                    name, self.environments
+                                )
+                            )
+                            is not None
                         }
                         if app_env_specs_i:
                             self._app.logger.info(

@@ -636,6 +636,16 @@ class EnvironmentsList(AppDataList["Environment"]):
         """If no specifiers were provided, match the environment with no specifiers,
         if one exists."""
         if len(result) > 1:
+            identities = [
+                (self._app.canonical_environment_name(env.name), get_hash(env.specifiers))
+                for env in result
+            ]
+            if self._app.environment_name_suffix and len(identities) != len(
+                set(identities)
+            ):
+                raise ObjectListMultipleMatchError(
+                    f"Multiple equivalent environments match: {kwargs}."
+                )
             specifiers = {k: v for k, v in kwargs.items() if k != "name"}
             if not specifiers:
                 for res_i in result:
@@ -646,12 +656,56 @@ class EnvironmentsList(AppDataList["Environment"]):
             )
         return result
 
+    def get_all(self, access_attribute_value: str | None = None, **kwargs):
+        if not self._app.environment_name_suffix:
+            return super().get_all(access_attribute_value, **kwargs)
+        name = (
+            access_attribute_value
+            if access_attribute_value is not None
+            else kwargs.get("name")
+        )
+        if name is None:
+            return super().get_all(**kwargs)
+        canonical = self._app.canonical_environment_name(name)
+        candidates = [
+            env
+            for env in self._objects
+            if self._app.canonical_environment_name(env.name) == canonical
+        ]
+        if access_attribute_value is not None and not candidates:
+            raise ValueError(
+                f"Value {access_attribute_value!r} does not match the value of any "
+                f"object's attribute 'name'. Available attribute values are: "
+                f"{self.list_attrs()!r}."
+            )
+        keyword_name = kwargs.pop("name", None)
+        if keyword_name is not None and (
+            self._app.canonical_environment_name(keyword_name) != canonical
+        ):
+            return []
+        return self._get_all_from_objs(candidates, **kwargs)
+
+    def __getattr__(self, attribute: str):
+        if not attribute.startswith("_") and self._app.environment_name_suffix:
+            matches = self.get_all(name=attribute)
+            if len(matches) > 1:
+                raise ObjectListMultipleMatchError(
+                    f"Multiple environments with equivalent name: {attribute!r}."
+                )
+            if matches:
+                return matches[0]
+        return super().__getattr__(attribute)
+
     def __contains__(self, item):
         """Unique environments are defined by their name and specifiers."""
         if self._objects:
             if type(item) is type(self._get_item(self._objects[0])):
-                uq_attrs = ((obj.name, get_hash(obj.specifiers)) for obj in self._objects)
-                return (item.name, get_hash(item.specifiers)) in uq_attrs
+                canonical = self._app.canonical_environment_name
+                uq_attrs = (
+                    (canonical(obj.name), get_hash(obj.specifiers))
+                    for obj in self._objects
+                )
+                return (canonical(item.name), get_hash(item.specifiers)) in uq_attrs
         return False
 
     def _set_source_file_paths(

@@ -2,9 +2,16 @@
 
 ## Current CLI and catalogue selection
 
-Environment names are positional: `matflow env provision gmsh_env`, or several
+Environment names are positional: `matflow env provision gmsh`, or several
 names. The source defaults to `builtin://catalogue.yaml`; custom file/URL/builtin
 manifests use `--source`. Use `--all` explicitly for all selected entries.
+**Environment-name compatibility:** MatFlow treats names such as `gmsh` and
+`gmsh_env` as equivalent, including in existing task schemas, workflow specifiers,
+and site selections. Newly provisioned definitions use the unsuffixed spelling.
+If both spellings define the same environment and specifiers, resolve the
+ambiguity before using or replacing it; different specifier variants remain
+distinct. This compatibility is specific to MatFlow and does not change HPCFlow's
+default name matching.
 Bare invocation prints help; `--show` lists metadata choices without evaluating
 recipes, reading locks or probing tools. `--info` reports this root's UV/tool/cache,
 Python/SIF, registration and resolution paths without provisioning. Existing
@@ -32,9 +39,17 @@ before installing; required local paths/variables are not silently skipped.
 
 Use `matflow env provision --all-python --dry-run` to inspect the Python-only
 environments and their default variants, then remove `--dry-run` to apply.
+On Linux, MatFlow's built-in UV implementations require glibc 2.28 or newer.
+Planning (including `--dry-run` and `--use-current`) stops before installation
+if the provisioning host's glibc is older or cannot be identified. On a
+cluster, also run `getconf GNU_LIBC_VERSION` on the compute nodes: the check
+only sees the host running the provision command. Custom UV implementations
+can declare their own minimum with `min_glibc: "2.28"` or omit the setting
+for no check. The host check does not apply to Windows, macOS or container
+implementations.
 New Python-only roles are picked up automatically. Use positional names for a
 subset and `--specifier KEY VALUE` to select a specific variant.
-`python_env`/`sklearn_env` share the base installation (scikit-learn 1.10.0), while
+`python`/`sklearn` share the base installation (scikit-learn 1.10.0), while
 Gmsh 4.15.2 and MOOSE processing via PyVista 0.49.3 have dedicated UV exports.
 The latter uses `pyvista_version`, independently of the native solver version.
 The current defaults also include DAMASK parser 3.1.0, Formable 0.1.22 and

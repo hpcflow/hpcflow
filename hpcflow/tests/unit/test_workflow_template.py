@@ -391,6 +391,41 @@ def test_environments_merge_simple():
     }
 
 
+@pytest.mark.parametrize(
+    ("action_name", "requested_name"),
+    [("solver_env", "solver"), ("solver", "solver_env")],
+)
+def test_environment_alias_specifiers_reach_workflow(
+    monkeypatch, tmp_path, action_name, requested_name
+):
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    schema = hf.TaskSchema(
+        objective="alias_test",
+        actions=[hf.Action(environments=[hf.ActionEnvironment(action_name)])],
+        environment_presets={"site": {requested_name: {"version": "1"}}},
+    )
+    template = hf.WorkflowTemplate(
+        name="alias_test",
+        environments={requested_name: {"version": "1"}},
+        tasks=[hf.Task(schema=schema)],
+    )
+    workflow = hf.Workflow.from_template(template, path=tmp_path)
+    action = workflow.tasks[0].template.schemas[0].actions[0]
+    iteration = workflow.tasks[0].elements[0].iterations[0]
+    assert iteration.get_environment_spec(action) == {
+        "name": action_name,
+        "version": "1",
+    }
+    assert iteration.get_resources(action)["environments"][action_name]["version"] == "1"
+
+    with pytest.raises(ValueError, match="Multiple equivalent"):
+        hf.WorkflowTemplate(
+            name="ambiguous",
+            environments={"solver": {"version": "1"}, "solver_env": {"version": "2"}},
+            tasks=[hf.Task(schema=schema)],
+        )
+
+
 def test_environments_no_merge_existing_envs():
     s1 = hf.TaskSchema(
         objective="s1",

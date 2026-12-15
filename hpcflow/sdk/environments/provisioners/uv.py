@@ -171,6 +171,7 @@ class UVProvisioner(EnvironmentProvisioner):
     settings = EnvironmentProvisioner.settings | {
         "python",
         "python_versions",
+        "min_glibc",
         "requirements",
         "check_imports",
         "verify_application",
@@ -204,8 +205,33 @@ class UVProvisioner(EnvironmentProvisioner):
                 "verify_application",
                 "platforms",
                 "python_versions",
+                "min_glibc",
             }
         }
+
+    def _check_min_glibc(self) -> None:
+        if "min_glibc" not in self.definition:
+            return
+        minimum = self.definition["min_glibc"]
+        if not isinstance(minimum, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", minimum):
+            raise ValueError("UV min_glibc must be a quoted 'major.minor' version.")
+        if platform.system() != "Linux":
+            return
+
+        confstr = getattr(os, "confstr", None)
+        try:
+            reported = confstr("CS_GNU_LIBC_VERSION") if confstr else None
+        except (ValueError, OSError):
+            reported = None  # The host libc does not provide CS_GNU_LIBC_VERSION.
+        match = re.fullmatch(r"glibc ([0-9]+)\.([0-9]+)(?:\.[0-9]+)*", reported or "")
+        if match and tuple(map(int, match.groups())) >= tuple(map(int, minimum.split("."))):
+            return
+        detected = f"reported {reported!r}" if reported else "could not identify glibc"
+        raise ValueError(
+            f"Environment {self.name!r} requires glibc {minimum} or newer on Linux; "
+            f"the provisioning host {detected}. Check `getconf GNU_LIBC_VERSION` "
+            "and provision on a compatible Linux host."
+        )
 
     def prepare(self, source: str, variables: Mapping[str, str]) -> bytes:
         from ..catalogue import BUILTIN_CATALOGUE, contained_reference, read_document
@@ -241,6 +267,7 @@ class UVProvisioner(EnvironmentProvisioner):
                 "setup": [*base_setup, *self.definition.get("setup", [])],
             }
         super().prepare(source, variables)
+        self._check_min_glibc()
         extra = self.definition.get("executables", [])
         if not isinstance(extra, list) or any(
             not isinstance(item, dict) for item in extra

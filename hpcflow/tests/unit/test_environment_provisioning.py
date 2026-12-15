@@ -20,6 +20,7 @@ from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
 from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
 from hpcflow.sdk.environments.provisioners import uv
+from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +111,42 @@ def test_plan_is_stable_and_dry_run_has_no_writes(manifest, tmp_path, modifiable
         first[0]["fingerprint"]
         != hf.provision_environments(manifest, dry_run=True, root=root)[0]["fingerprint"]
     )
+
+
+@pytest.mark.parametrize(
+    ("system", "reported", "compatible"),
+    [
+        ("Linux", "glibc 2.9", False),
+        ("Linux", "glibc 2.28", True),
+        ("Linux", "glibc 2.39", True),
+        ("Linux", None, False),
+        ("Linux", "musl 1.2", False),
+        ("Windows", None, True),
+        ("Darwin", None, True),
+    ],
+)
+def test_uv_glibc_preflight(manifest, tmp_path, monkeypatch, system, reported, compatible):
+    root = tmp_path / "managed"
+    monkeypatch.setattr(uv.platform, "system", lambda: system)
+    probe = Mock(return_value=reported)
+    monkeypatch.setattr(uv.os, "confstr", probe, raising=False)
+    previous = hf.provision_environments(manifest, root=root, dry_run=True)[0]
+    probe.assert_not_called()
+
+    data = read_YAML_file(manifest)
+    data["environments"]["provision_test_env"]["implementations"]["uv"]["min_glibc"] = "2.28"
+    write_YAML_file(data, manifest)
+    if compatible:
+        plan = hf.provision_environments(manifest, root=root, dry_run=True)[0]
+        assert plan["fingerprint"] == previous["fingerprint"]
+    else:
+        with pytest.raises(provision.ProvisioningError, match=r"glibc 2\.28.*getconf"):
+            hf.provision_environments(manifest, root=root)
+    if system == "Linux":
+        probe.assert_called_once_with("CS_GNU_LIBC_VERSION")
+    else:
+        probe.assert_not_called()
+    assert not root.exists()
 
 
 def test_preferences_and_explicit_selection(manifest, modifiable_config):
@@ -838,6 +875,104 @@ def test_builtin_import_reads_packaged_recipe(catalogue_package, tmp_path):
         result[0]["resolution"]["installation"]["definition"]["recipe"]["setup"]
         == "echo solver"
     )
+
+
+def test_environment_name_aliases_and_ambiguity(monkeypatch):
+    legacy = hf.Environment(name="solver_env", specifiers={"version": "1"})
+    modern = hf.Environment(name="solver", specifiers={"version": "2"})
+    environments = hf.EnvironmentsList([legacy, modern])
+    assert environments.get("solver_env") is legacy
+    with pytest.raises(ValueError):
+        environments.get("solver", version="1")
+
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    assert environments.get("solver", version="1") is legacy
+    assert environments.get(name="solver_env", version="2") is modern
+    assert hf.Environment(name="solver", specifiers={"version": "1"}) in environments
+    duplicate = hf.Environment(name="solver", specifiers={"version": "1"})
+    ambiguous = hf.EnvironmentsList([legacy, duplicate])
+    with pytest.raises(ObjectListMultipleMatchError, match="equivalent"):
+        ambiguous.get("solver_env", version="1")
+    with pytest.raises(ObjectListMultipleMatchError, match="equivalent"):
+        ambiguous.solver
+
+
+def test_alias_catalogue_and_site_selection(catalogue_package, tmp_path, monkeypatch):
+    from hpcflow.sdk.environments.catalogue import describe_catalogue
+
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    plans = provision.plan_environments(
+        hf,
+        names=["provision_test", "provision_test_env"],
+        requirements={"provision_test_env": {"version": "1"}},
+    )
+    assert [plan.name for plan in plans] == ["provision_test"]
+    assert {row["name"] for row in describe_catalogue(hf, names=["parser_env"])} == {
+        "parser"
+    }
+    site = tmp_path / "site.yaml"
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": "builtin://catalogue.yaml",
+            "environments": {"parser": {"specifiers": {"version": "1"}}},
+        },
+        site,
+    )
+    assert provision.plan_environments(hf, site, names=["parser_env"])[0].name == "parser"
+    with pytest.raises(provision.ProvisioningError, match="Multiple equivalent"):
+        provision.plan_environments(
+            hf, requirements={"parser": {}, "parser_env": {}}
+        )
+
+
+def test_provision_alias_replaces_legacy_definition(manifest, tmp_path, monkeypatch):
+    hf.provision_environments(manifest, prefer=["import"], root=tmp_path / "managed")
+    assert hf.envs.get(name="provision_test_env").name == "provision_test_env"
+
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    result = hf.provision_environments(
+        manifest, names=["provision_test_env"], prefer=["import"], root=tmp_path / "managed"
+    )
+    assert result[0]["name"] == "provision_test"
+    matches = hf.envs.get_all(name="provision_test_env")
+    assert len(matches) == 1
+    assert matches[0].name == "provision_test"
+    assert hf.envs.get(name="provision_test", site="test") is matches[0]
+
+
+def test_alias_provision_requires_replace_for_different_definition(
+    manifest, tmp_path, monkeypatch
+):
+    hf.save_env(
+        hf.Environment(
+            name="provision_test_env", specifiers={"site": "test"}, setup="echo old"
+        )
+    )
+    hf._load_template_components("environments")
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    with pytest.raises(provision.ProvisioningError, match="use --replace"):
+        hf.provision_environments(manifest, prefer=["import"], root=tmp_path / "managed")
+    hf.provision_environments(
+        manifest, prefer=["import"], root=tmp_path / "managed", replace=True
+    )
+    result = hf.envs.get(name="provision_test_env", site="test")
+    assert result.name == "provision_test"
+    assert result.setup == ("echo site",)
+
+
+def test_alias_duplicate_definitions_require_resolution(manifest, tmp_path, monkeypatch):
+    for name in ("provision_test", "provision_test_env"):
+        hf.save_env(hf.Environment(name=name, specifiers={"site": "test"}, setup=name))
+        hf._load_template_components("environments")
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    with pytest.raises(ObjectListMultipleMatchError, match="equivalent"):
+        hf.show_env(name="provision_test", specifiers={"site": "test"})
+    with pytest.raises(provision.ProvisioningError, match="Multiple equivalent"):
+        hf.provision_environments(
+            manifest, prefer=["import"], root=tmp_path / "managed", replace=True
+        )
+    assert len(hf.envs.get_all(name="provision_test")) == 2
 
 
 def test_builtin_cli_version_selection(catalogue_package):
