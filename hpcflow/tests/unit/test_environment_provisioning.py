@@ -196,6 +196,13 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     environment = hf.envs.get(name="provision_test_env", site="test")
     current = provision.environment_status(hf)
     assert current[0]["status"] == "current"
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["status"])
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith(
+        f"current: provision_test_env [site=test] (hpcflow {hf.version}; "
+        f"hpcflow {engine_version})"
+    )
 
     environment.provisioning["verification"]["application_version"] = "0.0.0"
     stale = provision.environment_status(hf)[0]
@@ -205,7 +212,8 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     assert all(
         value in stale["reprovision_command"] for value in ("--specifier", "site", "test")
     )
-    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["status"])
+    assert f"(hpcflow 0.0.0 -> {hf.version};" in result.output
     result = CliRunner().invoke(cli, ["status", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)[0]["status"] == "stale"
@@ -229,6 +237,10 @@ def test_clean_installations_dry_run_and_apply_preserve_references_and_unknown_d
     runner = CliRunner()
     result = runner.invoke(cli, ["clean", "--root", str(root)])
     assert result.exit_code == 0, result.output
+    assert f"Would remove:\n  {old_prefix}\n" in result.output
+    assert "--apply" in result.output
+    result = runner.invoke(cli, ["clean", "--root", str(root), "--json"])
+    assert result.exit_code == 0, result.output
     preview = json.loads(result.output)
     assert preview["mode"] == "preview"
     assert preview["would_remove"] == [str(old_prefix)]
@@ -236,7 +248,7 @@ def test_clean_installations_dry_run_and_apply_preserve_references_and_unknown_d
     assert old_prefix.is_dir()
     assert unknown_prefix.is_dir()
 
-    result = runner.invoke(cli, ["clean", "--root", str(root), "--apply"])
+    result = runner.invoke(cli, ["clean", "--root", str(root), "--apply", "--json"])
     assert result.exit_code == 0, result.output
     applied = json.loads(result.output)
     assert applied["mode"] == "applied"

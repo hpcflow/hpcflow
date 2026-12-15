@@ -2635,12 +2635,26 @@ def _make_env_CLI(app: BaseApp):
         for item in results:
             installed = item["installed_versions"]
             current = item["current_versions"]
-            click.echo(
-                f'{item["status"]}: {item["environment"]} '
-                f'({app.package_name} {installed["application"]} -> '
-                f'{current["application"]}; hpcflow {installed["hpcflow"]} -> '
-                f'{current["hpcflow"]})'
+            versions = "; ".join(
+                (
+                    f"{label} {installed[key]}"
+                    if installed[key] == current[key]
+                    else f"{label} {installed[key] or 'unknown'} -> {current[key]}"
+                )
+                for key, label in (
+                    ("application", app.package_name),
+                    ("hpcflow", "hpcflow"),
+                )
             )
+            specifiers = ", ".join(
+                f"{key}={value}" for key, value in sorted(item["specifiers"].items())
+            )
+            label = (
+                f'{item["environment"]} [{specifiers}]'
+                if specifiers
+                else item["environment"]
+            )
+            click.echo(f'{item["status"]}: {label} ({versions})')
             if item["reprovision_command"]:
                 click.echo(f'  Reprovision: {item["reprovision_command"]}')
                 click.echo(f'  Note: {item["note"]}')
@@ -2653,7 +2667,10 @@ def _make_env_CLI(app: BaseApp):
         is_flag=True,
         help="Delete unreferenced installations; without this option, only preview.",
     )
-    def clean_environments(root, apply_changes):
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def clean_environments(root, apply_changes, as_json):
         """Preview or remove unreferenced managed installations in one provisioning root."""
         from hpcflow.sdk.environments import clean_installations
 
@@ -2661,15 +2678,31 @@ def _make_env_CLI(app: BaseApp):
             result = clean_installations(app, root, apply=apply_changes)
         except (OSError, RuntimeError, ValueError) as exc:
             raise click.ClickException(str(exc)) from exc
-        click.echo(
-            json.dumps(
-                {
-                    "mode": "applied" if apply_changes else "preview",
-                    **result,
-                },
-                indent=2,
+        if as_json:
+            click.echo(
+                json.dumps(
+                    {"mode": "applied" if apply_changes else "preview", **result},
+                    indent=2,
+                )
             )
-        )
+            return
+        for heading, key in (
+            ("Would remove", "would_remove"),
+            ("Removed", "removed"),
+            ("Retained (registered)", "retained"),
+        ):
+            if result[key]:
+                click.echo(f"{heading}:")
+                for path in result[key]:
+                    click.echo(f"  {path}")
+        if not (result["would_remove"] or result["removed"]):
+            click.echo("No unreferenced installations found.")
+        elif result["would_remove"]:
+            root_arg = f" --root {root}" if root is not None else ""
+            click.echo(
+                f"Preview only; run `{app.package_name} env clean{root_arg} --apply` "
+                "to remove."
+            )
 
     @env.command("list")
     def list_envs():

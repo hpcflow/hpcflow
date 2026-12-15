@@ -349,6 +349,7 @@ matflow env status
 matflow env status --json
 matflow env clean --root /shared/matflow/provisioning
 matflow env clean --root /shared/matflow/provisioning --apply
+matflow env clean --json
 ```
 
 Cleanup can only see registrations in the current application's configuration.
