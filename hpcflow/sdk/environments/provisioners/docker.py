@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING, Any, Mapping
 
-from .base import EnvironmentProvisioner, InstallResult
+from .base import EnvironmentProvisioner, InstallResult, log_provisioning_output
 from .container_sources import (
     pin_docker_archive,
     verify_local_file,
@@ -284,9 +284,11 @@ class DockerProvisioner(EnvironmentProvisioner):
                 )
             if "archive" in definition:
                 archive = verify_local_file(definition["archive"])
-                _call(self.get_archive_load_command(archive, engine=executable))
+                transfer = _call(
+                    self.get_archive_load_command(archive, engine=executable)
+                )
             else:
-                _call(
+                transfer = _call(
                     [
                         executable,
                         "image",
@@ -296,6 +298,7 @@ class DockerProvisioner(EnvironmentProvisioner):
                         image,
                     ]
                 )
+            log_provisioning_output(transfer.stdout)
             inspection = _call(inspect_command)
             status = "created"
         details = json.loads(inspection.stdout)
@@ -322,7 +325,7 @@ class DockerProvisioner(EnvironmentProvisioner):
             *definition.get("args", []),
             *definition["verify_args"],
         ]
-        _call(command)
+        log_provisioning_output(_call(command).stdout)
         return status, {
             "kind": "docker",
             "image": image,
@@ -347,6 +350,7 @@ def _call(command: list[str], *, check: bool = True) -> subprocess.CompletedProc
     result = subprocess.run(
         command, check=False, capture_output=True, text=True, timeout=1800
     )
+    log_provisioning_output(result.stderr)
     if check and result.returncode:
         detail = (result.stderr or result.stdout).strip()[-2000:]
         raise RuntimeError(f"Docker command failed (exit {result.returncode}): {detail}")

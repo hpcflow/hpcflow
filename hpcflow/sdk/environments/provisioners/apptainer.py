@@ -13,7 +13,12 @@ import subprocess
 import tempfile
 from typing import TYPE_CHECKING, Any, Mapping
 
-from .base import EnvironmentProvisioner, InstallResult, ProvisioningError
+from .base import (
+    EnvironmentProvisioner,
+    InstallResult,
+    ProvisioningError,
+    log_provisioning_output,
+)
 from .container_sources import (
     pin_local_file,
     pin_docker_archive,
@@ -229,6 +234,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                 check=False,
                 timeout=1800,
             )
+        log_provisioning_output(result.stdout, result.stderr)
         if result.returncode:
             raise ProvisioningError(
                 f"{self.method} command failed (exit {result.returncode}): "

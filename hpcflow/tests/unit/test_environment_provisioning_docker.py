@@ -426,6 +426,7 @@ def test_app_can_supply_an_entirely_new_implementation_method(catalogue, monkeyp
             "--method",
             "local",
             "--dry-run",
+            "--json",
         ],
     )
     assert result.exit_code == 0, result.output

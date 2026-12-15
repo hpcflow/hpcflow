@@ -4151,6 +4151,25 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             f"{', '.join(str(path) for path in updated)}."
         )
 
+    def _remove_all_local_envs(self, confirm: Callable[[list[Path]], None]) -> None:
+        """Clear loaded environment definition files inside the app config directory."""
+        config_dir = self.config.config_directory.resolve()
+        local_sources = {
+            path
+            for source in self.config.environment_sources
+            if (path := source.resolve()).is_relative_to(config_dir)
+        }
+        sources = [path for path in sorted(local_sources) if read_YAML_file(path)]
+        if not sources:
+            print("No local environment definitions to remove.")
+            return
+
+        confirm(sources)
+        for path in sources:
+            self.__update_env_source_file(path, [], typ="rt")
+        self._load_template_components("environments")
+        print("Removed all local environment definitions.")
+
     def save_env(
         self,
         env: _Environment,
@@ -4472,7 +4491,6 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 spec_col = f"{key}: {val}" if key != "" else "-"
                 lab_col = (env.setup_label or "-") if row_idx == 0 else ""
                 fp_col = (env.provisioning_fingerprint or "-") if row_idx == 0 else ""
-                src_col = str(env.source_file) or "-" if row_idx == 0 else ""
                 cols = [
                     str(env_idx),
                     env.name if row_idx == 0 else "",
@@ -4481,7 +4499,12 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                     fp_col,
                 ]
                 if include_source:
-                    cols.append(src_col)
+                    source = (
+                        "<provisioned>"
+                        if env.provisioning is not None
+                        else str(env.source_file)
+                    )
+                    cols.append(source if row_idx == 0 else "")
                 tab.add_row(*cols)
         return tab
 
@@ -4512,6 +4535,12 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             tab.add_row("label", Pretty(env.setup_label))
             tab.add_row("fingerprint", env.provisioning_fingerprint or "-")
             tab.add_row("source", str(env.source_file))
+            if env.provisioning is not None:
+                tab.add_row(
+                    "",
+                    "Managed by provisioning. Use `env provision --replace` "
+                    "instead of editing this file.",
+                )
             tab.add_row("setup", "\n".join(env.setup or []) or "-")
             tab.add_row("executables:", "-" if not execs else "")
             if execs:

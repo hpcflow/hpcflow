@@ -9,6 +9,16 @@ Bare invocation prints help; `--show` lists metadata choices without evaluating
 recipes, reading locks or probing tools. `--info` reports this root's UV/tool/cache,
 Python/SIF, registration and resolution paths without provisioning. Existing
 saved registrations can reference other roots. `--name` remains an alias.
+Provisioning shows a spinner in interactive terminals. On success, it reports the
+number of environments and the log path, then shows a table with each environment's
+specifiers, fingerprint, and outcome. Dry runs show a plan table instead. Installer
+output is saved in a per-run file under `logs` in the provisioning root. The command
+prints the log path even if provisioning fails. Use `--show-log` to also display
+the log after the run.
+Dry runs do not create logs. Add `--json` for the machine-readable summary on stdout,
+including installation and resolution-record paths;
+the log path and any displayed log text go to stderr. Custom provisioners should
+use the common launcher for subprocesses whose output belongs in the log.
 
 One variant per name may have `default: true`. Unqualified selection uses it;
 single variants need no tag. Explicit constraints remain authoritative and
@@ -337,6 +347,11 @@ modify environments. It prints a reprovision command for stale entries. Use
 repeat those options; variable values are deliberately not stored. Older records
 without both version values are reported as `unknown`.
 
+Use `matflow env remove --all` to clear configured and provisioned environment
+definitions stored in the active application configuration directory. The command
+lists the files it will clear and asks for confirmation (default: no). It leaves
+built-in definitions, files outside that directory, and installed software untouched.
+
 `matflow env clean` previews unreferenced managed installations in the default
 provisioning root. Supply `--root PATH` to inspect another root. It only considers
 installations named in that root's resolution records, retains any prefix
@@ -478,6 +493,15 @@ several roles. `ROOT/envs/uv-FINGERPRINT` is independent of any one role name.
 `env list` shows each registration's fingerprint in a `Fingerprint` column, and
 `env show` includes it as a `fingerprint` row; both show `-` for environments that were
 not provisioned.
+
+Provisioned definitions are saved in a generated registration file, normally
+`provisioned_envs.yaml` in the application configuration directory. It tells the
+application how to select and use each environment and stores its provisioning
+metadata, including the installation fingerprint. It is not the catalogue or the
+installation itself. `env list` shows `<provisioned>` instead of the file path;
+`env show` and `env info source_file` still show the path for troubleshooting.
+To change a definition, update the provisioning inputs and rerun
+`env provision --replace` rather than editing the generated file.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation

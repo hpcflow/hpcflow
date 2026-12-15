@@ -17,7 +17,12 @@ import shlex
 import shutil
 from typing import TYPE_CHECKING, Any, Mapping
 
-from .base import EnvironmentProvisioner, InstallResult, ProvisioningError
+from .base import (
+    EnvironmentProvisioner,
+    InstallResult,
+    ProvisioningError,
+    log_provisioning_output,
+)
 from .. import applications
 from hpcflow.sdk.environment_checks import check_python_environment
 
@@ -137,13 +142,16 @@ def ensure_uv(root: Path, executable: str | Path | None = None) -> Path:
                     os.replace(temporary_path, selected)
                 finally:
                     temporary_path.unlink(missing_ok=True)
-    version = subprocess.run(
+    result = subprocess.run(
         [str(selected), "--version"],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
-    ).stdout.split()
+    )
+    log_provisioning_output(result.stdout, result.stderr)
+    result.check_returncode()
+    version = result.stdout.split()
     if version[:2] != ["uv", UV_VERSION]:
         raise RuntimeError(
             f"Expected UV {UV_VERSION}; got {' '.join(version)}. Select a matching executable or use the vendored default."

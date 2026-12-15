@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import click
 from colorama import init as colorama_init
@@ -2468,6 +2469,12 @@ def _make_env_CLI(app: BaseApp):
     )
     @click.option("--var", "variables", nargs=2, multiple=True)
     @click.option("--dry-run", is_flag=True)
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    @click.option(
+        "--show-log", is_flag=True, help="Show the installer log after provisioning."
+    )
     @click.option("--uv-executable", type=str)
     @click.option("--root", type=click.Path(path_type=Path))
     @click.option("--replace", is_flag=True)
@@ -2484,19 +2491,26 @@ def _make_env_CLI(app: BaseApp):
         specifiers,
         method,
         variables,
-        dry_run,
+        dry_run: bool,
+        as_json: bool,
+        show_log: bool,
         uv_executable,
-        root,
+        root: Path | None,
         replace,
         editable,
         wheels,
-    ):
+    ) -> None:
         """Provision named environments using the built-in catalogue by default.
 
         Use --source for custom catalogues/selection manifests. --all may require
         site-specific variables; it never silently skips missing requirements.
         """
         from hpcflow.sdk.environments import ProvisioningError
+        from hpcflow.sdk.environments.provisioners.base import capture_provisioning_output
+        from rich import box
+        from rich.console import Console
+        from rich.table import Table
+        from rich.text import Text
 
         names = tuple(dict.fromkeys((*environment_names, *names)))
         if sum((all_envs, all_python, show_choices, show_info)) > 1:
@@ -2516,6 +2530,12 @@ def _make_env_CLI(app: BaseApp):
             raise click.UsageError(
                 "--info describes storage; it does not select environments or variables."
             )
+        if show_choices and as_json:
+            raise click.UsageError("--json cannot be combined with --show.")
+        if show_log and (dry_run or show_choices or show_info):
+            raise click.UsageError(
+                "--show-log is only available when applying a provisioning plan."
+            )
         if (show_choices or show_info) and (
             specifiers
             or method
@@ -2534,7 +2554,15 @@ def _make_env_CLI(app: BaseApp):
         if len(dict(specifiers)) != len(specifiers):
             raise click.BadParameter("Each --specifier key may only be specified once.")
         if not names and not (all_envs or all_python or show_choices or show_info):
-            if specifiers or dry_run or replace or editable or wheels or method:
+            if (
+                specifiers
+                or dry_run
+                or replace
+                or editable
+                or wheels
+                or method
+                or show_log
+            ):
                 raise click.UsageError(
                     "Choose environment names, --all or --all-python; use --show to "
                     "list choices."
@@ -2546,6 +2574,7 @@ def _make_env_CLI(app: BaseApp):
                 )
             click.echo(click.get_current_context().get_help())
             return
+        log_path: str | None = None
         try:
             if show_info:
                 from hpcflow.sdk.environments.catalogue import provisioning_info
@@ -2554,9 +2583,6 @@ def _make_env_CLI(app: BaseApp):
                 return
             if show_choices:
                 from hpcflow.sdk.environments.catalogue import describe_catalogue
-                from rich.console import Console
-                from rich.table import Table
-
                 rows = describe_catalogue(
                     app, source, names=names, variables=dict(variables), remote=remote
                 )
@@ -2584,22 +2610,69 @@ def _make_env_CLI(app: BaseApp):
                 ):
                     click.echo("* Method declared for another platform.")
                 return
-            result = app.provision_environments(
-                source,
-                editable=editable,
-                wheels=wheels,
-                remote=remote,
-                names=names,
-                requirements={names[0]: dict(specifiers)} if specifiers else None,
-                method=method,
-                variables=dict(variables),
-                dry_run=dry_run,
-                uv_executable=uv_executable,
-                root=root,
-                replace=replace,
-                python_only=all_python,
-                use_current=use_current,
-            )
+            with contextlib.ExitStack() as stack:
+                log = None
+                progress: contextlib.AbstractContextManager[object] = (
+                    contextlib.nullcontext()
+                )
+                output_context: contextlib.AbstractContextManager[object] = (
+                    contextlib.redirect_stdout(sys.stderr)
+                    if as_json
+                    else contextlib.nullcontext()
+                )
+                if not dry_run:
+                    managed = (
+                        root.expanduser().resolve()
+                        if root is not None
+                        else app.user_data_dir / "provisioning"
+                    )
+                    log_dir = managed / "logs"
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    log = stack.enter_context(
+                        tempfile.NamedTemporaryFile(
+                            mode="w+",
+                            encoding="utf-8",
+                            errors="replace",
+                            newline="\n",
+                            buffering=1,
+                            dir=log_dir,
+                            prefix="provision-",
+                            suffix=".log",
+                            delete=False,
+                        )
+                    )
+                    log_path = log.name
+                    if not as_json:
+                        progress = Console(file=sys.stderr).status(
+                            "Provisioning environments..."
+                        )
+                    output_context = capture_provisioning_output(log.file)
+                try:
+                    with progress, output_context:
+                        result = app.provision_environments(
+                            source,
+                            editable=editable,
+                            wheels=wheels,
+                            remote=remote,
+                            names=names,
+                            requirements=(
+                                {names[0]: dict(specifiers)} if specifiers else None
+                            ),
+                            method=method,
+                            variables=dict(variables),
+                            dry_run=dry_run,
+                            uv_executable=uv_executable,
+                            root=root,
+                            replace=replace,
+                            python_only=all_python,
+                            use_current=use_current,
+                        )
+                finally:
+                    if show_log and log is not None:
+                        log.seek(0)
+                        click.echo(f"Provisioning log ({log.name}):", err=True)
+                        for line in log:
+                            click.echo(line, nl=False, err=True)
         except (
             ProvisioningError,
             ValueError,
@@ -2607,12 +2680,61 @@ def _make_env_CLI(app: BaseApp):
             RuntimeError,
             subprocess.SubprocessError,
         ) as exc:
-            raise click.ClickException(str(exc)) from exc
+            message = str(exc)
+            if log_path is not None:
+                message += f"\nSee log at {log_path} for details."
+            raise click.ClickException(message) from exc
         summary = [
             {key: value for key, value in item.items() if key != "resolution"}
             for item in result
         ]
-        click.echo(json.dumps(summary, indent=2))
+        if as_json:
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.", err=True)
+            click.echo(json.dumps(summary, indent=2))
+            return
+        if not summary:
+            click.echo("No environments selected.")
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.")
+            return
+        if dry_run:
+            click.echo("Provisioning plan:")
+        else:
+            count = len(summary)
+            noun = "environment" if count == 1 else "environments"
+            click.echo(f"Provisioning completed successfully for {count} {noun}.")
+            click.echo(f"See log at {log_path} for details.")
+
+        table = Table(
+            "Environment",
+            "Specifiers",
+            "Method",
+            "Fingerprint",
+            "Status",
+            "Verified",
+            box=box.SIMPLE,
+            padding=(0, 1, 0, 0),
+            pad_edge=False,
+            show_edge=False,
+        )
+        table.columns[0].overflow = "fold"
+        table.columns[1].overflow = "fold"
+        table.columns[3].no_wrap = True
+        for item in summary:
+            specifiers_fmt = ", ".join(
+                f"{key}={value}" for key, value in item["specifiers"].items()
+            )
+            verified = item.get("verified")
+            table.add_row(
+                Text(item["name"]),
+                Text(specifiers_fmt or "-"),
+                Text(item["method"]),
+                item["fingerprint"],
+                Text(item.get("status", "planned")),
+                "-" if verified is None else "yes" if verified else "no",
+            )
+        Console().print(table)
 
     @env.command("status")
     @click.option(
@@ -2836,13 +2958,39 @@ def _make_env_CLI(app: BaseApp):
     @click.option("-n", "--name")
     @click.option("-l", "--label")
     @click.option("-s", "--specifier", nargs=2, multiple=True)
+    @click.option(
+        "--all",
+        "all_envs",
+        is_flag=True,
+        help="Remove all definitions stored in the active app config directory.",
+    )
     def remove_env(
         id: str | None,
-        name: str,
-        label: str,
-        specifier: tuple[tuple[str, str]],
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+        all_envs: bool,
     ):
-        """Remove an environment definition."""
+        """Remove environment definitions without uninstalling software."""
+        if all_envs:
+            if id is not None or name is not None or label is not None or specifier:
+                raise click.UsageError(
+                    "--all cannot be combined with ID, --name, --label, or --specifier."
+                )
+
+            def confirm(sources: list[Path]) -> None:
+                click.echo("Environment definition files to clear:")
+                for path in sources:
+                    click.echo(f"  {path}")
+                click.confirm(
+                    "Remove all definitions from these files? "
+                    "Installed software will not be removed.",
+                    abort=True,
+                )
+
+            app._remove_all_local_envs(confirm)
+            return
+
         id_ = __parse_multi_int_arg(id) if id else None
         app.remove_env(
             id=id_,

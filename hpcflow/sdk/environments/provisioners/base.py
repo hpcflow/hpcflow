@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextvars import ContextVar
 import copy
 import os
 from dataclasses import dataclass, field
@@ -15,9 +17,36 @@ from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence
 from hpcflow.sdk.submission.shells import get_shell
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import IO
+
     from hpcflow.sdk.app import BaseApp
     from hpcflow.sdk.core.environment import Environment
     from .. import ProvisionPlan
+
+
+_provisioning_log: ContextVar[IO[str] | None] = ContextVar(
+    "_provisioning_log", default=None
+)
+
+
+@contextmanager
+def capture_provisioning_output(log: IO[str]) -> Iterator[None]:
+    """Capture CLI and installer diagnostics for one provisioning invocation."""
+    token = _provisioning_log.set(log)
+    try:
+        with redirect_stdout(log), redirect_stderr(log):
+            yield
+    finally:
+        _provisioning_log.reset(token)
+
+
+def log_provisioning_output(*messages: str) -> None:
+    """Log output from commands whose streams are already captured."""
+    if (log := _provisioning_log.get()) is not None:
+        for message in messages:
+            if message:
+                log.write(message if message.endswith("\n") else message + "\n")
 
 
 class ProvisioningError(RuntimeError):
@@ -129,8 +158,20 @@ def run_command(
         "UV_CACHE_DIR": str(root / "cache"),
         "UV_PYTHON_INSTALL_DIR": str(root / "python"),
     }
+
+    def run(arguments: list[str]) -> None:
+        log = _provisioning_log.get()
+        subprocess.run(
+            arguments,
+            check=True,
+            timeout=1800,
+            env=process_environment,
+            stdout=log,
+            stderr=subprocess.STDOUT if log is not None else None,
+        )
+
     if not setup:
-        subprocess.run(command, check=True, timeout=1800, env=process_environment)
+        run(command)
         return
     shell = app.config.default_shell
     if shell not in ("bash", "powershell"):
@@ -154,9 +195,4 @@ def run_command(
     with tempfile.TemporaryDirectory(dir=root, prefix="launch-") as temporary:
         path = Path(temporary) / ("install.sh" if shell == "bash" else "install.ps1")
         path.write_text(contents, encoding="utf-8", newline="\n")
-        subprocess.run(
-            get_shell(shell, **settings).get_command_file_launch_command(str(path)),
-            check=True,
-            timeout=1800,
-            env=process_environment,
-        )
+        run(get_shell(shell, **settings).get_command_file_launch_command(str(path)))

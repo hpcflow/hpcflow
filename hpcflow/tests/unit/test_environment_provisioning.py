@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ import pytest
 
 from hpcflow.app import app as hf
 from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
-from hpcflow.sdk.core.utils import write_YAML_file
+from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
 from hpcflow.sdk.environments.provisioners import uv
 
@@ -220,20 +221,77 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     assert json.loads(result.output)[0]["status"] == "stale"
 
 
-def test_env_list_and_show_include_provisioning_fingerprint(
-    manifest, tmp_path, installation, capsys, monkeypatch
+def test_env_list_show_and_info_display_provisioned_environment(
+    manifest, tmp_path, installation, monkeypatch
 ):
-    from rich.console import Console
-
     record = hf.provision_environments(manifest, root=tmp_path / "managed")[0]
-    console = Console(width=200, record=True)
-    console.print(hf._get_envs_table(include_source=False))
-    assert record["fingerprint"] in console.export_text()
+    source = hf.config.config_directory / "provisioned_envs.yaml"
+    monkeypatch.setenv("COLUMNS", "240")
+    cli, _ = _make_env_CLI(hf)
+    runner = CliRunner()
+    selection = ["--name", record["name"], "--specifier", "site", "test"]
 
-    monkeypatch.setenv("COLUMNS", "200")
-    capsys.readouterr()
-    hf.show_env(name=record["name"], specifiers=record["specifiers"])
-    assert re.search(rf"fingerprint\s+{record['fingerprint']}", capsys.readouterr().out)
+    listed = runner.invoke(cli, ["list"])
+    assert listed.exit_code == 0, listed.output
+    assert re.search(rf"{record['fingerprint']}\s+<provisioned>", listed.output)
+    assert source.name not in listed.output
+    assert "<builtin>" in listed.output
+
+    shown = runner.invoke(cli, ["show", *selection])
+    assert shown.exit_code == 0, shown.output
+    assert re.search(rf"fingerprint\s+{record['fingerprint']}", shown.output)
+    assert str(source) in shown.output
+    assert "env provision --replace" in shown.output
+
+    info = runner.invoke(cli, ["info", "source_file", *selection])
+    assert info.exit_code == 0, info.output
+    assert info.output.strip() == str(source)
+
+
+def test_env_remove_all_confirms_and_clears_only_local_definitions(
+    manifest, tmp_path, tmp_path_factory, installation
+):
+    record = hf.provision_environments(manifest, root=tmp_path / "managed")[0]
+    provisioned = hf.config.config_directory / "provisioned_envs.yaml"
+    configured = hf.add_env("local_env")
+    shared = tmp_path_factory.mktemp("shared-envs") / "environments.yaml"
+    write_YAML_file([{"name": "local_env"}], shared)
+    hf.config.append("environment_sources", str(shared))
+    originals = {path: path.read_bytes() for path in (provisioned, configured, shared)}
+
+    cli, _ = _make_env_CLI(hf)
+    runner = CliRunner()
+    declined = runner.invoke(cli, ["remove", "--all"], input="\n")
+    assert declined.exit_code == 1, declined.output
+    assert "Remove all definitions from these files?" in declined.output
+    assert configured.name in declined.output
+    assert provisioned.name in declined.output
+    assert str(shared) not in declined.output
+    assert all(path.read_bytes() == data for path, data in originals.items())
+
+    confirmed = runner.invoke(cli, ["remove", "--all"], input="y\n")
+    assert confirmed.exit_code == 0, confirmed.output
+    assert read_YAML_file(configured) == []
+    assert read_YAML_file(provisioned) == []
+    assert shared.read_bytes() == originals[shared]
+    assert hf.envs.get(name="local_env").source_file == shared
+    assert hf.envs.get(name="null_env").source_file == "<builtin>"
+    assert Path(record["prefix"]).is_dir()
+
+    empty = runner.invoke(cli, ["remove", "--all"])
+    assert empty.exit_code == 0, empty.output
+    assert "No local environment definitions to remove." in empty.output
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [["0"], ["--name", "local_env"], ["--label", "local"], ["-s", "site", "test"]],
+)
+def test_env_remove_all_cannot_be_combined_with_selectors(selector: list[str]) -> None:
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["remove", "--all", *selector], input="y\n")
+    assert result.exit_code == 2, result.output
+    assert "--all cannot be combined" in result.output
 
 
 def test_clean_installations_dry_run_and_apply_preserve_references_and_unknown_dirs(
@@ -370,12 +428,22 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
             str(manifest),
             "--all",
             "--dry-run",
+            "--json",
             "--root",
             str(tmp_path / "managed"),
         ],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)[0]["method"] == "uv"
+    assert not (tmp_path / "managed").exists()
+    readable = runner.invoke(
+        _make_env_CLI(hf)[0],
+        ["provision", "--source", str(manifest), "--all", "--dry-run"],
+    )
+    assert readable.exit_code == 0, readable.output
+    assert "Provisioning plan:" in readable.output
+    assert re.search(r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", readable.output)
+    assert "Provisioning completed successfully" not in readable.output
     result = runner.invoke(
         _make_env_CLI(hf)[0],
         ["provision", "--source", str(manifest), "--name", "missing", "--dry-run"],
@@ -388,6 +456,73 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
     )
     assert result.exit_code == 0, result.output
     assert "no provisioning plan" in result.output
+
+
+def test_cli_provision_summary_and_json(manifest, tmp_path, installation):
+    cli, _ = _make_env_CLI(hf)
+    runner = CliRunner()
+    args = [
+        "provision", "--source", str(manifest), "--all", "--root", str(tmp_path / "managed")
+    ]
+    created = runner.invoke(cli, args)
+    assert created.exit_code == 0, created.output
+    completion, log_line, table = created.stdout.split("\n", 2)
+    assert completion == "Provisioning completed successfully for 1 environment."
+    (log,) = (tmp_path / "managed" / "logs").glob("provision-*.log")
+    assert log_line == f"See log at {log} for details."
+
+    reused = runner.invoke(cli, [*args, "--json"])
+    assert reused.exit_code == 0, reused.output
+    data = json.loads(reused.stdout)
+    assert data[0]["status"] == "reused"
+    assert data[0]["specifiers"] == {"site": "test"}
+    assert re.search(
+        rf"provision_test_env\s+site=test\s+uv\s+{data[0]['fingerprint']}\s+created\s+yes",
+        table,
+    )
+    assert "resolution" not in data[0]
+    assert "Saved a new environment" not in reused.output
+    assert "Provisioning completed successfully" not in reused.output
+
+
+@pytest.mark.parametrize("exit_code", [0, 9])
+@pytest.mark.parametrize("show_log", [False, True])
+def test_cli_provision_captures_installer_log(monkeypatch, tmp_path, exit_code, show_log):
+    from hpcflow.sdk.environments.provisioners.base import run_command
+
+    def provision(*args, **kwargs):
+        print("application progress")
+        run_command(
+            hf,
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('installer stdout'); "
+                f"print('installer stderr', file=sys.stderr); sys.exit({exit_code})",
+            ],
+            [],
+            tmp_path,
+        )
+        return []
+
+    monkeypatch.setattr(hf, "provision_environments", provision)
+    cli, _ = _make_env_CLI(hf)
+    args = ["provision", "test_env", "--json", "--root", str(tmp_path)]
+    if show_log:
+        args.append("--show-log")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == (0 if exit_code == 0 else 1), result.output
+    if exit_code == 0:
+        assert json.loads(result.stdout) == []
+    else:
+        assert result.stdout == ""
+        assert "returned non-zero exit status 9" in result.stderr
+    (log,) = (tmp_path / "logs").glob("provision-*.log")
+    assert str(log) in result.stderr
+    content = log.read_text(encoding="utf-8")
+    for message in ("application progress", "installer stdout", "installer stderr"):
+        assert message in content.splitlines()
+        assert (message in result.stderr.splitlines()) == show_log
 
 
 def test_exclusive_lock_rejects_second_writer_and_releases(tmp_path):
@@ -415,7 +550,7 @@ def test_explicit_uv_requires_no_download(tmp_path, monkeypatch):
     monkeypatch.setattr(
         uv.subprocess,
         "run",
-        Mock(return_value=SimpleNamespace(stdout=f"uv {uv.UV_VERSION}")),
+        Mock(return_value=subprocess.CompletedProcess([], 0, f"uv {uv.UV_VERSION}", "")),
     )
     download = Mock()
     monkeypatch.setattr(uv.requests, "get", download)
@@ -441,7 +576,7 @@ def test_vendored_uv_download_checks_archive_and_reuses_binary(tmp_path, monkeyp
     monkeypatch.setattr(
         uv.subprocess,
         "run",
-        Mock(return_value=SimpleNamespace(stdout=f"uv {uv.UV_VERSION}")),
+        Mock(return_value=subprocess.CompletedProcess([], 0, f"uv {uv.UV_VERSION}", "")),
     )
     path = uv.ensure_uv(tmp_path)
     assert path.read_bytes() == b"test executable"
@@ -495,7 +630,9 @@ def test_lock_rejects_nested_requirements(manifest, tmp_path):
 def test_uv_rejects_wrong_version(tmp_path, monkeypatch):
     monkeypatch.setattr("shutil.which", Mock(return_value=str(tmp_path / "uv")))
     monkeypatch.setattr(
-        uv.subprocess, "run", Mock(return_value=SimpleNamespace(stdout="uv unexpected"))
+        uv.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "uv unexpected", "")),
     )
     with pytest.raises(RuntimeError, match="Expected UV"):
         uv.ensure_uv(tmp_path, "uv")
@@ -715,6 +852,7 @@ def test_builtin_cli_version_selection(catalogue_package):
             "version",
             "2",
             "--dry-run",
+            "--json",
         ],
     )
     assert result.exit_code == 0, result.output
@@ -837,13 +975,14 @@ def test_cli_reports_record_path_without_dumping_lock_contents(
             "--source",
             str(manifest),
             "--all",
+            "--json",
             "--root",
             str(tmp_path / "managed"),
         ],
     )
     assert result.exit_code == 0, result.output
-    assert '"resolution_file"' in result.output
-    assert '"requirements_lock"' not in result.output
+    assert Path(json.loads(result.stdout)[0]["resolution_file"]).is_file()
+    assert '"requirements_lock"' not in result.stdout
 
 
 @pytest.fixture
