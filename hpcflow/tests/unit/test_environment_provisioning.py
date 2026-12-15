@@ -165,6 +165,88 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
 
 
+def test_environment_status_reports_stale_versions_and_refresh_command(
+    manifest, tmp_path, installation
+):
+    from hpcflow import __version__ as engine_version
+    from hpcflow.sdk.environment_checks import PythonEnvironmentCheck
+
+    _, probe = installation
+    probe.return_value = PythonEnvironmentCheck(
+        environment="provision_test_env",
+        source=None,
+        shell="powershell",
+        python_executable="python",
+        python_version="3.12.12",
+        application_version=hf.version,
+        application_path="matflow.py",
+        hpcflow_version=engine_version,
+        imports=("json",),
+    )
+    selection = tmp_path / "selection.yaml"
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": manifest.name,
+            "environments": {"provision_test_env": {"specifiers": {"site": "test"}}},
+        },
+        selection,
+    )
+    hf.provision_environments(selection, root=tmp_path / "managed")
+    environment = hf.envs.get(name="provision_test_env", site="test")
+    current = provision.environment_status(hf)
+    assert current[0]["status"] == "current"
+
+    environment.provisioning["verification"]["application_version"] = "0.0.0"
+    stale = provision.environment_status(hf)[0]
+    assert stale["status"] == "stale"
+    assert stale["reprovision_command"].startswith("& 'hpcflow' 'env' 'provision'")
+    assert str(selection) in stale["reprovision_command"]
+    assert all(
+        value in stale["reprovision_command"] for value in ("--specifier", "site", "test")
+    )
+    cli, _ = _make_env_CLI(hf)
+    result = CliRunner().invoke(cli, ["status", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)[0]["status"] == "stale"
+
+
+def test_clean_installations_dry_run_and_apply_preserve_references_and_unknown_dirs(
+    manifest, tmp_path, installation
+):
+    root = tmp_path / "managed"
+    first = hf.provision_environments(manifest, root=root)[0]
+    (tmp_path / "python.txt").write_text(
+        "demo==2.0 --hash=sha256:def\n", encoding="utf-8"
+    )
+    second = hf.provision_environments(manifest, root=root, replace=True)[0]
+    old_prefix = Path(first["prefix"])
+    active_prefix = Path(second["prefix"])
+    unknown_prefix = root / "envs" / "user-data"
+    unknown_prefix.mkdir()
+
+    cli, _ = _make_env_CLI(hf)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["clean", "--root", str(root)])
+    assert result.exit_code == 0, result.output
+    preview = json.loads(result.output)
+    assert preview["mode"] == "preview"
+    assert preview["would_remove"] == [str(old_prefix)]
+    assert preview["retained"] == [str(active_prefix)]
+    assert old_prefix.is_dir()
+    assert unknown_prefix.is_dir()
+
+    result = runner.invoke(cli, ["clean", "--root", str(root), "--apply"])
+    assert result.exit_code == 0, result.output
+    applied = json.loads(result.output)
+    assert applied["mode"] == "applied"
+    assert applied["removed"] == [str(old_prefix)]
+    assert applied["retained"] == [str(active_prefix)]
+    assert not old_prefix.exists()
+    assert active_prefix.is_dir()
+    assert unknown_prefix.is_dir()
+
+
 @pytest.mark.parametrize("failure", ["install", "verify"])
 def test_failure_cleans_new_prefix_without_registering(
     manifest, tmp_path, installation, monkeypatch, failure

@@ -13,6 +13,8 @@ import os
 import platform
 from pathlib import Path
 import re
+import shlex
+import shutil
 import sys
 import tempfile
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
@@ -60,6 +62,7 @@ class ProvisionPlan:
     identity: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     current_environment: bool = False
     shared_by: tuple[str, ...] = ()
+    selection_source: str = ""
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -167,6 +170,7 @@ def plan_environments(
     with that installation are provisioned in managed environments.
     """
     source = str(app.resolve_import_path(source, remote=remote))
+    selection_source = source
     if use_current and (editable or wheels):
         raise ProvisioningError(
             "The active environment already contains the application; "
@@ -331,6 +335,7 @@ def plan_environments(
                 application_packages,
                 provider,
                 identity,
+                selection_source=selection_source,
             )
         )
     if editable_sources and not any(plan.editable_sources for plan in plans):
@@ -663,6 +668,7 @@ def _record_resolution(
         "schema_version": 1,
         "environment": {"name": plan.name, "specifiers": plan.specifiers},
         "source": plan.source,
+        "selection_source": plan.selection_source,
         "catalogue_application": {"package": app.package_name, "version": app.version},
         "installation": {
             "id": plan.installation,
@@ -795,6 +801,199 @@ def provision_environments(
         )
         for plan in plans
     ]
+
+
+def _environment_provisioning_record(environment: Environment) -> Mapping[str, Any]:
+    record = environment.provisioning
+    return record if isinstance(record, Mapping) else {}
+
+
+def _reprovision_command(
+    app: BaseApp, environment: Environment, record: Mapping[str, Any]
+) -> str:
+    arguments = [app.package_name, "env", "provision", environment.name]
+    source = record.get("selection_source") or record.get("source")
+    if isinstance(source, str) and source != BUILTIN_CATALOGUE:
+        arguments.extend(["--source", source])
+    for key, value in sorted(environment.specifiers.items()):
+        arguments.extend(["--specifier", key, value])
+
+    shell = app.config.default_shell
+    if shell == "bash":
+        return shlex.join(arguments)
+    if shell == "powershell":
+        quoted = ["'" + value.replace("'", "''") + "'" for value in arguments]
+        return "& " + " ".join(quoted)
+    return shlex.join(arguments)
+
+
+def environment_status(app: BaseApp) -> list[dict[str, Any]]:
+    """Report application-verified registrations against this app and SDK version."""
+    from .applications import engine_version
+
+    current_versions = {
+        "application": app.version,
+        "hpcflow": engine_version,
+    }
+    results = []
+    for environment in app.envs:
+        record = _environment_provisioning_record(environment)
+        verification = record.get("verification")
+        if not isinstance(verification, Mapping):
+            continue
+        installed_versions = {
+            "application": verification.get("application_version"),
+            "hpcflow": verification.get("hpcflow_version"),
+        }
+        if not any(isinstance(version, str) for version in installed_versions.values()):
+            continue
+        stale = any(
+            isinstance(installed_versions[key], str)
+            and installed_versions[key] != current_versions[key]
+            for key in current_versions
+        )
+        unknown = any(
+            not isinstance(installed_versions[key], str) for key in current_versions
+        )
+        results.append(
+            {
+                "environment": environment.name,
+                "specifiers": dict(environment.specifiers),
+                "status": "stale" if stale else "unknown" if unknown else "current",
+                "installed_versions": installed_versions,
+                "current_versions": current_versions,
+                "reprovision_command": (
+                    _reprovision_command(app, environment, record) if stale else None
+                ),
+                **(
+                    {
+                        "note": (
+                            "Repeat any original --var options; their values are not "
+                            "stored in environment records."
+                        )
+                    }
+                    if stale
+                    else {}
+                ),
+            }
+        )
+    return results
+
+
+def _path_key(path: str | Path) -> str:
+    return os.path.normcase(str(Path(path).expanduser().resolve()))
+
+
+def _registered_installation_prefixes(app: BaseApp) -> set[str]:
+    prefixes = set()
+    for environment in app.envs:
+        installation = _environment_provisioning_record(environment).get("installation")
+        if isinstance(installation, Mapping) and isinstance(
+            installation.get("prefix"), str
+        ):
+            prefixes.add(_path_key(installation["prefix"]))
+    return prefixes
+
+
+def clean_installations(
+    app: BaseApp,
+    root: str | Path | None = None,
+    *,
+    apply: bool = False,
+) -> dict[str, list[str]]:
+    """Preview or remove recorded, unregistered installations under one root.
+
+    Only direct child directories of ``ROOT/envs`` referenced by this application's
+    resolution records are eligible. Unknown directories and registrations pointing
+    to another root are never removed.
+    """
+    managed = (
+        Path(root).expanduser().resolve()
+        if root is not None
+        else (app.user_data_dir / "provisioning").resolve()
+    )
+    envs_dir = managed / "envs"
+    resolutions_dir = managed / "resolutions"
+    result: dict[str, list[str]] = {
+        "would_remove": [],
+        "removed": [],
+        "retained": [],
+    }
+    if envs_dir.is_symlink() or resolutions_dir.is_symlink():
+        raise ProvisioningError("Refusing to clean through a symbolic-link directory.")
+    if not envs_dir.exists():
+        return result
+    if not envs_dir.is_dir():
+        raise ProvisioningError(f"Installation path is not a directory: {envs_dir}")
+
+    candidates: set[Path] = set()
+    if resolutions_dir.exists():
+        if not resolutions_dir.is_dir():
+            raise ProvisioningError(
+                f"Resolution path is not a directory: {resolutions_dir}"
+            )
+        for path in sorted(resolutions_dir.glob("*.json")):
+            if path.is_symlink():
+                continue
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ProvisioningError(
+                    f"Could not read resolution record {path}: {exc}"
+                ) from exc
+            if not isinstance(record, dict):
+                raise ProvisioningError(f"Invalid resolution record: {path}")
+            catalogue_app = record.get("catalogue_application")
+            installation = record.get("installation")
+            if (
+                not isinstance(catalogue_app, dict)
+                or catalogue_app.get("package") != app.package_name
+                or not isinstance(installation, dict)
+            ):
+                continue
+            prefix = installation.get("prefix")
+            method = installation.get("method")
+            fingerprint = installation.get("fingerprint")
+            if (
+                not isinstance(prefix, str)
+                or not isinstance(method, str)
+                or not re.fullmatch(r"[0-9a-f]{20}", str(fingerprint))
+            ):
+                continue
+            candidate = Path(prefix).expanduser()
+            if (
+                candidate.name != f"{method}-{fingerprint}"
+                or candidate.parent.resolve() != envs_dir.resolve()
+                or candidate.is_symlink()
+                or not candidate.is_dir()
+            ):
+                continue
+            candidates.add(candidate)
+
+    referenced = _registered_installation_prefixes(app)
+    for candidate in sorted(candidates):
+        if _path_key(candidate) in referenced:
+            result["retained"].append(str(candidate))
+            continue
+        if not apply:
+            result["would_remove"].append(str(candidate))
+            continue
+        lock_name = candidate.name
+        with exclusive_lock(managed / "locks" / f"{lock_name}.lock"):
+            if (
+                candidate.is_symlink()
+                or candidate.parent.resolve() != envs_dir.resolve()
+                or not candidate.is_dir()
+            ):
+                raise ProvisioningError(
+                    f"Installation changed while cleaning; refusing to remove {candidate}."
+                )
+            if _path_key(candidate) in _registered_installation_prefixes(app):
+                result["retained"].append(str(candidate))
+                continue
+            shutil.rmtree(candidate)
+            result["removed"].append(str(candidate))
+    return result
 
 
 def setup_site(

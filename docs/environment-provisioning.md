@@ -327,6 +327,34 @@ The `import` backend reads an existing environment definition, supports arbitrar
 executable labels, registers it and reports `verified: false`. It does not install
 software or download containers.
 
+### Staleness and cleanup
+
+After upgrading the application or HPCFlow, use `matflow env status` to compare
+the versions recorded by application-verified environments with the current
+versions. This reads saved verification metadata only; it does not run imports or
+modify environments. It prints a reprovision command for stale entries. Use
+`--json` for machine-readable output. If provisioning originally used `--var`,
+repeat those options; variable values are deliberately not stored. Older records
+without both version values are reported as `unknown`.
+
+`matflow env clean` previews unreferenced managed installations in the default
+provisioning root. Supply `--root PATH` to inspect another root. It only considers
+installations named in that root's resolution records, retains any prefix
+referenced by the environments loaded from the current configuration, and leaves
+unknown directories, UV tools, caches and downloaded application artifacts alone.
+Nothing is deleted without the explicit `--apply` option:
+
+```console
+matflow env status
+matflow env status --json
+matflow env clean --root /shared/matflow/provisioning
+matflow env clean --root /shared/matflow/provisioning --apply
+```
+
+Cleanup can only see registrations in the current application's configuration.
+Before applying it to a provisioning root shared with another application or
+configuration directory, confirm that no other registration uses those paths.
+
 ## Docker images
 
 Docker definitions require an immutable `repository@sha256:digest` image reference,

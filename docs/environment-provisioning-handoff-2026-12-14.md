@@ -503,6 +503,19 @@ Never label a successful import as a successful solver check. Submission records
 embed selected definitions; editable Git metadata refreshes without archiving
 source changes. Replaying a saved resolution is future work.
 
+Application-verified UV environments are bound to the exact MatFlow/HPCFlow
+versions (both in the installation identity and in submission checks), so
+upgrading MatFlow requires re-running `matflow env provision`. This is
+intentional for now. Decoupling the application from provisioned environments
+is planned future work and is out of scope for this branch. In-scope
+improvements are implemented by the SDK commands `matflow env status` and
+`matflow env clean`. Status compares saved verification versions with the
+running application/SDK without executing probes and suggests a reprovision
+command for stale registrations. Clean previews by default and requires
+`--apply`; it only considers SDK resolution-recorded installations that are not
+referenced by the current application's configuration. Check other configurations
+before cleaning a shared provisioning root.
+
 ## DREAM.3D specifics and known issue
 
 The final legacy distribution used is 6.5.171, supplied at

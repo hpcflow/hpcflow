@@ -2614,6 +2614,63 @@ def _make_env_CLI(app: BaseApp):
         ]
         click.echo(json.dumps(summary, indent=2))
 
+    @env.command("status")
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def environment_status(as_json):
+        """Report whether provisioned application environments match this version."""
+        from hpcflow.sdk.environments import environment_status as get_environment_status
+
+        try:
+            results = get_environment_status(app)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(json.dumps(results, indent=2))
+            return
+        if not results:
+            click.echo("No application-verified provisioned environments found.")
+            return
+        for item in results:
+            installed = item["installed_versions"]
+            current = item["current_versions"]
+            click.echo(
+                f'{item["status"]}: {item["environment"]} '
+                f'({app.package_name} {installed["application"]} -> '
+                f'{current["application"]}; hpcflow {installed["hpcflow"]} -> '
+                f'{current["hpcflow"]})'
+            )
+            if item["reprovision_command"]:
+                click.echo(f'  Reprovision: {item["reprovision_command"]}')
+                click.echo(f'  Note: {item["note"]}')
+
+    @env.command("clean")
+    @click.option("--root", type=click.Path(path_type=Path))
+    @click.option(
+        "--apply",
+        "apply_changes",
+        is_flag=True,
+        help="Delete unreferenced installations; without this option, only preview.",
+    )
+    def clean_environments(root, apply_changes):
+        """Preview or remove unreferenced managed installations in one provisioning root."""
+        from hpcflow.sdk.environments import clean_installations
+
+        try:
+            result = clean_installations(app, root, apply=apply_changes)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(
+            json.dumps(
+                {
+                    "mode": "applied" if apply_changes else "preview",
+                    **result,
+                },
+                indent=2,
+            )
+        )
+
     @env.command("list")
     def list_envs():
         """List available environments."""
