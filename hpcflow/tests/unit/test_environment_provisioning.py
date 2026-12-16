@@ -956,6 +956,17 @@ def test_setup_checks_requirements_in_exported_profile(tmp_path: Path) -> None:
         hf.setup_site("test-site", profile=profile, dry_run=True)
 
 
+def test_site_minimum_matflow_prerelease_is_enforced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(provision, "distribution_version", Mock(return_value="0.6.0a10"))
+    with pytest.raises(
+        provision.ProvisioningError,
+        match=r"requires matflow>=0\.6\.0a11; found matflow 0\.6\.0a10",
+    ):
+        provision._check_site_requirements(hf, "test-site", ["matflow>=0.6.0a11"])
+
+
 def test_setup_explicit_profile_overrides_nested_site(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
