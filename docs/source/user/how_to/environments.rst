@@ -386,8 +386,12 @@
     environments or implementations, reference ``builtin://catalogue.yaml`` in
     the selection manifest and declare the additions there.
 
-    Use ``--profile PATH`` to try a local site profile and ``--root PATH`` to select
-    a persistent installation directory accessible from compute nodes. Repeat runs
+    MatFlow loads published site profiles directly; no separate profile export is
+    required. Supply site-specific variables with ``--var NAME VALUE`` (for example,
+    ``--var sif_path /path/to/damask.sif`` for Cambridge CSD3).
+    Use ``--profile PATH`` to override the default with a local profile and
+    ``--root PATH`` to select a persistent installation directory accessible from
+    compute nodes. Repeat runs
     reuse unchanged installations and verify them again. Conflicting definitions
     require ``--replace``. The check runs on the current machine; it does not submit
     a scheduler job or verify external solvers.

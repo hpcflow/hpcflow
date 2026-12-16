@@ -246,9 +246,12 @@ application package. Use `--specifier KEY VALUE` with exactly one `--name` to se
 a version. The Python API also accepts several environment requirements at once.
 Ambiguous versions fail; selection never guesses the newest scientific software.
 
-`setup` resolves `SITE.yaml` through the existing `remote_import_dir`, including its
-configuration override. It imports the site's configuration. With provisioning
-metadata, it provisions the site selections plus the referenced catalogue's
+`setup` uses the application's site profile directory, if configured. It imports
+`SITE/config.yaml` and provisions the selections in sibling `SITE/environments.yaml`.
+Applications without a site profile directory still resolve `SITE.yaml` through
+`remote_import_dir`, including its configuration override. Flat profiles can include
+provisioning metadata in the same file. With provisioning configured, setup includes
+the site selections plus the referenced catalogue's
 Python-only suite. Explicit site selections take precedence by environment name,
 and compatible Python locks share installations as with `env provision --all-python`.
 `--profile FILE_OR_URL` permits a local site profile while developing
@@ -1015,11 +1018,13 @@ individual environments. Provisioning can create software or connect to an
 existing installation. A recipe import only registers executable definitions;
 it does not prove the solver, MPI launcher or existing SIF works.
 
-The new standalone `D:/projects/matflow-sites` repository owns draft CSD3/CSF3
-profiles. It has no remote yet. Export a profile with its `tools/export_profile.py`
-and pass the resulting YAML through `setup --profile PATH`; do not assume the
-existing `remote_import_dir` points at this repository. Keep `matflow-configs`
-available for older clients. Built-in locks and application policy remain in
+MatFlow resolves CSD3 and CSF3 from a pinned revision of
+[matflow-sites](https://github.com/hpcflow/matflow-sites). No checkout or export
+is needed for the published profiles. Cambridge still requires
+`--var sif_path /path/to/damask.sif`. To test a local profile change, use the site
+repository's exporter and pass the resulting YAML through `setup --profile PATH`.
+The separate configuration and environment import commands are unchanged.
+Built-in locks and application policy remain in
 `matflow/data/environments/` and `matflow/environments/provisioners.py`.
 
 Legacy `env_configure_dream3d` and `env_configure_damask` now emit deprecation

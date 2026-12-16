@@ -555,6 +555,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         (e.g. "zarr", "json") and a dictionary of additional parameter decoders.
     remote_import_dir:
         fsspec-compatible base URL for remote configuration and environment imports.
+    site_profiles_dir:
+        fsspec-compatible directory containing ``SITE/config.yaml`` and
+        ``SITE/environments.yaml`` for the setup command.
     """
 
     _known_subs_file_name: ClassVar = "known_submissions.txt"
@@ -591,6 +594,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Mapping[str, type[EnvironmentProvisioner]] | None
         ) = None,
         environment_name_suffix: str | None = None,
+        site_profiles_dir: str | None = None,
     ):
         SDK_logger.info(f"Generating {self.__class__.__name__} {name!r}.")
 
@@ -612,6 +616,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         self.config_options = config_options
         #: Base URL for remote configuration and environment imports.
         self.remote_import_dir = remote_import_dir
+        #: Directory of site profiles used by setup, separate from remote imports.
+        self.site_profiles_dir = site_profiles_dir
         #: Package-relative directory containing built-in environment recipes and locks.
         self.env_implementations_dir = env_implementations_dir
         self.env_implementation_classes = dict(env_implementation_classes or {})

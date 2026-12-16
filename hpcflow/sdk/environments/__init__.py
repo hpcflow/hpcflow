@@ -1080,15 +1080,27 @@ def setup_site(
     """Import site configuration and apply its optional plan plus catalogue Python suite."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", site):
         raise ProvisioningError("Invalid site name.")
-    source = (
-        str(profile)
-        if profile is not None
-        else app.resolve_import_path(site + ".yaml", remote=True)
+    site_profiles_dir = app.site_profiles_dir if profile is None else None
+    if site_profiles_dir is not None:
+        source = f"{site_profiles_dir.rstrip('/')}/{site}/config.yaml"
+    else:
+        source = (
+            str(profile)
+            if profile is not None
+            else app.resolve_import_path(site + ".yaml", remote=True)
+        )
+    profile_variables = dict(variables or {})
+    try:
+        data = _mapping(
+            read_YAML_file(source, variables=profile_variables), "Site profile"
+        )
+    except MissingVariableSubstitutionError as exc:
+        raise ProvisioningError(str(exc)) from exc
+    provisioning = (
+        {"source": "environments.yaml"}
+        if site_profiles_dir is not None
+        else _mapping(data.get("provisioning", {}), "provisioning")
     )
-    data = _mapping(
-        read_YAML_file(source, variables=dict(variables or {})), "Site profile"
-    )
-    provisioning = _mapping(data.get("provisioning", {}), "provisioning")
     if set(provisioning) - {"source", "prefer", "environments", "requirements"}:
         raise ProvisioningError("Unknown site provisioning settings.")
     plans = []
@@ -1133,7 +1145,7 @@ def setup_site(
     if dry_run:
         return result
     previous_sources = list(app.config.environment_sources)
-    app.config.import_from_file(source, rename=False, variables=dict(variables or {}))
+    app.config.import_from_file(source, rename=False, variables=profile_variables)
     sources = list(app.config.environment_sources)
     for previous in previous_sources:
         if previous not in sources:

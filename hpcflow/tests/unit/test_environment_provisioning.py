@@ -833,6 +833,64 @@ def test_setup_uses_app_remote_root(manifest, tmp_path, monkeypatch):
     assert result["environments"][0]["method"] == "uv"
 
 
+def test_setup_loads_nested_site_and_resolves_recipe_variables(
+    manifest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sites = tmp_path / "sites"
+    site = sites / "test-site"
+    site.mkdir(parents=True)
+    config = site / "config.yaml"
+    write_YAML_file({"config": {"machine": "test-site"}}, config)
+    data = read_YAML_file(manifest)
+    data["environments"]["provision_test_env"]["prefer"] = ["import"]
+    write_YAML_file(data, site / manifest.name)
+    write_YAML_file(
+        [
+            {
+                "name": "provision_test_env",
+                "specifiers": {"site": "test"},
+                "setup": "echo <<var:recipe_value>>",
+            }
+        ],
+        site / "recipes.yaml",
+    )
+    monkeypatch.setattr(hf, "site_profiles_dir", sites.as_uri())
+    write_YAML_file({"config": {"machine": "legacy"}}, tmp_path / "test-site.yaml")
+    monkeypatch.setattr(hf, "remote_import_dir", str(tmp_path))
+    cli, runner = _make_site_setup_CLI(hf), CliRunner()
+    args = ["test-site", "--var", "recipe_value", "from-site"]
+    before = hf.config.config_file_contents
+    missing_variable = runner.invoke(cli, ["test-site", "--dry-run"])
+    assert missing_variable.exit_code == 1
+    assert "recipe_value" in missing_variable.stderr
+
+    preview = runner.invoke(cli, [*args, "--dry-run", "--json"])
+    assert preview.exit_code == 0, preview.output
+    result = json.loads(preview.stdout)
+    assert result["profile"] == config.as_uri()
+    assert [item["method"] for item in result["environments"]] == ["import"]
+    assert hf.config.config_file_contents == before
+
+    applied = runner.invoke(cli, args)
+    assert applied.exit_code == 0, applied.output
+    assert hf.config.machine == "test-site"
+    assert hf.envs.get(name="provision_test_env", site="test").setup == (
+        "echo from-site",
+    )
+
+
+def test_setup_explicit_profile_overrides_nested_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hf, "site_profiles_dir", str(tmp_path / "unused"))
+    profile = tmp_path / "custom.yaml"
+    write_YAML_file({"config": {"machine": "custom"}}, profile)
+    result = hf.setup_site("test-site", profile=profile)
+    assert result["profile"] == str(profile)
+    assert result["configuration_only"] is True
+    assert hf.config.machine == "custom"
+
+
 def test_lock_rejects_nested_requirements(manifest, tmp_path):
     (tmp_path / "python.txt").write_text("-r other.txt\n", encoding="utf-8")
     with pytest.raises(provision.ProvisioningError, match="self-contained"):

@@ -2406,9 +2406,18 @@ def _make_site_setup_CLI(app: BaseApp):
     @click.option(
         "--profile",
         type=str,
-        help="Explicit local or remote site profile; defaults to SITE.yaml in the app's remote import directory.",
+        help=(
+            "Use an explicit local or remote profile instead of the app's default site "
+            "profile. Apps without a site profile directory use SITE.yaml from remote imports."
+        ),
     )
-    @click.option("--var", "variables", nargs=2, multiple=True)
+    @click.option(
+        "--var",
+        "variables",
+        nargs=2,
+        multiple=True,
+        help="Supply a profile or environment recipe variable as NAME VALUE; repeat as needed.",
+    )
     @click.option(
         "--dry-run",
         is_flag=True,
