@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, is_dataclass, field, replace
 import hashlib
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 import json
 import os
 import platform
@@ -18,8 +19,13 @@ from hpcflow.sdk.utils.files import remove_tree
 import sys
 import tempfile
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
 
 from packaging.markers import Marker, default_environment
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 from hpcflow.sdk.core.utils import read_YAML_file, read_YAML_str
 from hpcflow.sdk.core.errors import MissingVariableSubstitutionError
@@ -1080,9 +1086,22 @@ def setup_site(
     """Import site configuration and apply its optional plan plus catalogue Python suite."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", site):
         raise ProvisioningError("Invalid site name.")
-    site_profiles_dir = app.site_profiles_dir if profile is None else None
-    if site_profiles_dir is not None:
-        source = f"{site_profiles_dir.rstrip('/')}/{site}/config.yaml"
+    configured_site_profiles_dir = app.config.get("site_profiles_dir", default=None)
+    site_profiles_dir = (
+        configured_site_profiles_dir or app.site_profiles_dir if profile is None else None
+    )
+    site_revision = (
+        _resolve_site_revision(site_profiles_dir)
+        if site_profiles_dir is not None
+        else None
+    )
+    resolved_site_profiles_dir = (
+        _site_profiles_dir_at_commit(site_profiles_dir, site_revision.get("commit"))
+        if site_profiles_dir is not None and site_revision is not None
+        else site_profiles_dir
+    )
+    if resolved_site_profiles_dir is not None:
+        source = _site_profile_source(resolved_site_profiles_dir, site, "config.yaml")
     else:
         source = (
             str(profile)
@@ -1096,9 +1115,35 @@ def setup_site(
         )
     except MissingVariableSubstitutionError as exc:
         raise ProvisioningError(str(exc)) from exc
+    if resolved_site_profiles_dir is not None:
+        metadata_source = _site_profile_source(
+            resolved_site_profiles_dir, site, "site.yaml"
+        )
+        metadata = _mapping(read_YAML_file(metadata_source), "Site metadata")
+        if metadata.get("id") != site:
+            raise ProvisioningError(f"Site metadata identifier does not match {site!r}.")
+        _check_site_requirements(app, site, metadata.get("requires", []))
+    else:
+        site_revision = None
+        _check_site_requirements(app, site, data.get("requires", []))
+        revision = data.get("site_revision")
+        if isinstance(revision, dict):
+            reference = revision.get("reference")
+            commit = revision.get("commit")
+            if isinstance(reference, str) and (
+                commit is None
+                or isinstance(commit, str)
+                and re.fullmatch(r"[0-9a-fA-F]{40}", commit)
+            ):
+                site_revision = {
+                    "reference": reference,
+                    "commit": commit.lower() if isinstance(commit, str) else None,
+                }
+                if isinstance(revision.get("dirty"), bool):
+                    site_revision["dirty"] = revision["dirty"]
     provisioning = (
         {"source": "environments.yaml"}
-        if site_profiles_dir is not None
+        if resolved_site_profiles_dir is not None
         else _mapping(data.get("provisioning", {}), "provisioning")
     )
     if set(provisioning) - {"source", "prefer", "environments", "requirements"}:
@@ -1139,11 +1184,13 @@ def setup_site(
     result = {
         "site": site,
         "profile": source,
+        **({"site_revision": site_revision} if site_revision is not None else {}),
         "configuration_only": not bool(plans),
         "environments": [plan.summary() for plan in plans],
     }
     if dry_run:
         return result
+
     previous_sources = list(app.config.environment_sources)
     app.config.import_from_file(source, rename=False, variables=profile_variables)
     sources = list(app.config.environment_sources)
@@ -1164,3 +1211,100 @@ def setup_site(
         for plan in plans
     ]
     return result
+
+
+def _site_profile_source(directory: str, site: str, filename: str) -> str:
+    if "://" in directory:
+        return f"{directory.rstrip('/')}/{site}/{filename}"
+    return str(Path(directory) / site / filename)
+
+
+def _check_site_requirements(app: BaseApp, site: str, raw_requirements: Any) -> None:
+    if not isinstance(raw_requirements, list) or not all(
+        isinstance(item, str) for item in raw_requirements
+    ):
+        raise ProvisioningError(
+            "Site metadata 'requires' must be a list of requirements."
+        )
+    for raw_requirement in raw_requirements:
+        try:
+            requirement = Requirement(raw_requirement)
+        except InvalidRequirement as exc:
+            raise ProvisioningError(
+                f"Invalid site compatibility requirement {raw_requirement!r}."
+            ) from exc
+        if requirement.url is not None or not requirement.specifier:
+            raise ProvisioningError(
+                "Site compatibility requirements must include version specifiers."
+            )
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
+        try:
+            if canonicalize_name(requirement.name) == canonicalize_name(app.package_name):
+                installed = app.version
+            else:
+                installed = distribution_version(requirement.name)
+            installed_version = Version(installed)
+        except PackageNotFoundError as exc:
+            raise ProvisioningError(
+                f"Site {site!r} requires {requirement}, but "
+                f"{requirement.name!r} is not installed."
+            ) from exc
+        except InvalidVersion as exc:
+            raise ProvisioningError(
+                f"Cannot check {requirement}: installed version "
+                f"{installed!r} is not a valid version."
+            ) from exc
+        if not requirement.specifier.contains(installed_version, prereleases=True):
+            raise ProvisioningError(
+                f"Site {site!r} requires {requirement}; found "
+                f"{requirement.name} {installed_version}."
+            )
+
+
+def _resolve_site_revision(directory: str) -> dict[str, str | bool | None]:
+    parts = urlsplit(directory)
+    path_parts = parts.path.strip("/").split("/")
+    if (
+        parts.hostname != "raw.githubusercontent.com"
+        or len(path_parts) < 4
+        or path_parts[-1] != "sites"
+    ):
+        return {"reference": directory, "commit": None}
+    owner, repository = path_parts[:2]
+    reference = "/".join(path_parts[2:-1])
+    if re.fullmatch(r"[0-9a-fA-F]{40}", reference):
+        return {"reference": reference, "commit": reference.lower()}
+    api_url = (
+        f"https://api.github.com/repos/{owner}/{repository}/commits/"
+        f"{quote(reference, safe='')}"
+    )
+    request = Request(api_url, headers={"Accept": "application/vnd.github+json"})
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read())
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        raise ProvisioningError(
+            f"Unable to resolve site revision {reference!r} to a commit."
+        ) from exc
+    commit = payload.get("sha") if isinstance(payload, dict) else None
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+        raise ProvisioningError(
+            f"GitHub returned no commit for site revision {reference!r}."
+        )
+    return {"reference": reference, "commit": commit.lower()}
+
+
+def _site_profiles_dir_at_commit(directory: str, commit: str | bool | None) -> str:
+    if not isinstance(commit, str):
+        return directory
+    parts = urlsplit(directory)
+    path_parts = parts.path.strip("/").split("/")
+    if (
+        parts.hostname != "raw.githubusercontent.com"
+        or len(path_parts) < 4
+        or path_parts[-1] != "sites"
+    ):
+        return directory
+    owner, repository = path_parts[:2]
+    return parts._replace(path=f"/{owner}/{repository}/{commit}/sites").geturl()

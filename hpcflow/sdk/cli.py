@@ -2512,6 +2512,15 @@ def _make_site_setup_CLI(app: BaseApp):
             f"Site setup plan: {site}" if dry_run else f"Site setup completed: {site}"
         )
         click.echo(f"Profile: {result['profile']}")
+        site_revision = result.get("site_revision")
+        if isinstance(site_revision, dict):
+            revision = site_revision.get("reference")
+            commit = site_revision.get("commit")
+            if commit:
+                dirty = " [dirty source]" if site_revision.get("dirty") else ""
+                click.echo(f"Site revision: {revision} ({commit}){dirty}")
+            else:
+                click.echo(f"Site revision: {revision} (commit not resolved)")
         if log_path is not None:
             click.echo(f"See log at {log_path} for details.")
         if result["configuration_only"]:

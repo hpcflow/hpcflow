@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.request import Request
 from zipfile import ZipFile
 
 from click.testing import CliRunner
@@ -841,6 +842,10 @@ def test_setup_loads_nested_site_and_resolves_recipe_variables(
     site.mkdir(parents=True)
     config = site / "config.yaml"
     write_YAML_file({"config": {"machine": "test-site"}}, config)
+    write_YAML_file(
+        {"schema_version": 1, "id": "test-site", "requires": [f"hpcflow>={hf.version}"]},
+        site / "site.yaml",
+    )
     data = read_YAML_file(manifest)
     data["environments"]["provision_test_env"]["prefer"] = ["import"]
     write_YAML_file(data, site / manifest.name)
@@ -854,7 +859,7 @@ def test_setup_loads_nested_site_and_resolves_recipe_variables(
         ],
         site / "recipes.yaml",
     )
-    monkeypatch.setattr(hf, "site_profiles_dir", sites.as_uri())
+    hf.config.set("site_profiles_dir", sites.as_uri())
     write_YAML_file({"config": {"machine": "legacy"}}, tmp_path / "test-site.yaml")
     monkeypatch.setattr(hf, "remote_import_dir", str(tmp_path))
     cli, runner = _make_site_setup_CLI(hf), CliRunner()
@@ -868,6 +873,10 @@ def test_setup_loads_nested_site_and_resolves_recipe_variables(
     assert preview.exit_code == 0, preview.output
     result = json.loads(preview.stdout)
     assert result["profile"] == config.as_uri()
+    assert result["site_revision"] == {
+        "reference": sites.as_uri(),
+        "commit": None,
+    }
     assert [item["method"] for item in result["environments"]] == ["import"]
     assert hf.config.config_file_contents == before
 
@@ -877,6 +886,74 @@ def test_setup_loads_nested_site_and_resolves_recipe_variables(
     assert hf.envs.get(name="provision_test_env", site="test").setup == (
         "echo from-site",
     )
+
+
+def test_setup_rejects_incompatible_site_before_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sites = tmp_path / "sites"
+    site = sites / "test-site"
+    site.mkdir(parents=True)
+    write_YAML_file({"config": {"machine": "test-site"}}, site / "config.yaml")
+    write_YAML_file(
+        {"schema_version": 1, "id": "test-site", "requires": ["hpcflow<0"]},
+        site / "site.yaml",
+    )
+    write_YAML_file({"schema_version": 1, "environments": {}}, site / "environments.yaml")
+    monkeypatch.setattr(hf, "site_profiles_dir", sites.as_uri())
+    machine = hf.config.machine
+
+    with pytest.raises(
+        provision.ProvisioningError,
+        match=f"Site 'test-site' requires hpcflow<0; found hpcflow {hf.version}",
+    ):
+        hf.setup_site("test-site", dry_run=True)
+
+    assert hf.config.machine == machine
+
+
+def test_setup_resolves_github_site_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    commit = "a" * 40
+
+    class Response:
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"sha": commit}).encode()
+
+    def fake_urlopen(request: Request, timeout: float) -> Response:
+        assert timeout == 15
+        assert request.full_url == (
+            "https://api.github.com/repos/hpcflow/matflow-sites/commits/v2026.12.1"
+        )
+        return Response()
+
+    monkeypatch.setattr(provision, "urlopen", fake_urlopen)
+    directory = "https://raw.githubusercontent.com/hpcflow/matflow-sites/v2026.12.1/sites"
+    assert provision._resolve_site_revision(directory) == {
+        "reference": "v2026.12.1",
+        "commit": commit,
+    }
+    assert provision._site_profiles_dir_at_commit(directory, commit) == (
+        "https://raw.githubusercontent.com/hpcflow/matflow-sites/" f"{commit}/sites"
+    )
+
+
+def test_setup_checks_requirements_in_exported_profile(tmp_path: Path) -> None:
+    profile = tmp_path / "site.yaml"
+    write_YAML_file(
+        {"config": {}, "requires": ["hpcflow<0"]},
+        profile,
+    )
+    with pytest.raises(
+        provision.ProvisioningError,
+        match=f"Site 'test-site' requires hpcflow<0; found hpcflow {hf.version}",
+    ):
+        hf.setup_site("test-site", profile=profile, dry_run=True)
 
 
 def test_setup_explicit_profile_overrides_nested_site(

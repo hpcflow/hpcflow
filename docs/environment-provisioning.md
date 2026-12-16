@@ -246,8 +246,23 @@ application package. Use `--specifier KEY VALUE` with exactly one `--name` to se
 a version. The Python API also accepts several environment requirements at once.
 Ambiguous versions fail; selection never guesses the newest scientific software.
 
-`setup` uses the application's site profile directory, if configured. It imports
-`SITE/config.yaml` and provisions the selections in sibling `SITE/environments.yaml`.
+`setup` uses the application's site profile directory, if configured. A configured
+`site_profiles_dir` overrides that default and can point at a local directory or an
+fsspec URL; for example, set MatFlow to another immutable site release with
+`matflow config set site_profiles_dir https://raw.githubusercontent.com/hpcflow/matflow-sites/v2026.12.1/sites`.
+Run `matflow config unset site_profiles_dir` to restore MatFlow's pinned release.
+The override affects `matflow setup`, not `remote_import_dir`.
+
+Each nested profile includes `SITE/site.yaml` metadata. Setup checks its PEP 508
+`requires` entries before planning or changing configuration. For GitHub raw profile
+directories it resolves the tag or branch through the GitHub API and returns both the
+reference and resolved commit SHA in its result (also shown in human-readable output).
+Exported flat profiles can carry the same requirement and source revision fields.
+`--profile` remains an explicit flat-profile override and takes precedence over this
+setting.
+
+Setup imports `SITE/config.yaml` and provisions the selections in sibling
+`SITE/environments.yaml`.
 Applications without a site profile directory still resolve `SITE.yaml` through
 `remote_import_dir`, including its configuration override. Flat profiles can include
 provisioning metadata in the same file. With provisioning configured, setup includes
