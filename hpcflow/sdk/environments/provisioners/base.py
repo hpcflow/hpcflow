@@ -6,13 +6,15 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from contextvars import ContextVar
 import copy
+import locale
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
-from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence
+import threading
+from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence, cast
 
 from hpcflow.sdk.submission.shells import get_shell
 from hpcflow.sdk.utils.envs import environment_shell_script
@@ -31,15 +33,86 @@ _provisioning_log: ContextVar[IO[str] | None] = ContextVar(
 )
 
 
+class _EchoLog:
+    """Write provisioning output to its log and echo it immediately.
+
+    The wrapped streams are owned, and closed, by the caller.
+    """
+
+    def __init__(self, log: IO[str], echo: IO[str]) -> None:
+        self._log = log
+        self._echo = echo
+        self._lock = threading.Lock()
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            self._log.write(text)
+            self._echo.write(text)
+            self._echo.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            self._log.flush()
+            self._echo.flush()
+
+
 @contextmanager
-def capture_provisioning_output(log: IO[str]) -> Iterator[None]:
-    """Capture CLI and installer diagnostics for one provisioning invocation."""
-    token = _provisioning_log.set(log)
+def capture_provisioning_output(
+    log: IO[str], echo: IO[str] | None = None
+) -> Iterator[None]:
+    """Capture CLI and installer diagnostics for one provisioning invocation.
+
+    When `echo` is given, the output is also written there as it is produced.
+    """
+    target = log if echo is None else cast("IO[str]", _EchoLog(log, echo))
+    token = _provisioning_log.set(target)
     try:
-        with redirect_stdout(log), redirect_stderr(log):
+        with redirect_stdout(target), redirect_stderr(target):
             yield
     finally:
         _provisioning_log.reset(token)
+
+
+def _decode_output_line(line: bytes) -> str:
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        return line.decode(locale.getpreferredencoding(False), errors="replace")
+
+
+def _run_echoed(
+    arguments: list[str], log: IO[str], env: Mapping[str, str], timeout: float
+) -> None:
+    """Run a command, copying its combined output to `log` line by line."""
+    with subprocess.Popen(
+        arguments, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    ) as process:
+        assert process.stdout is not None
+        stdout = process.stdout
+
+        def copy() -> None:
+            for line in stdout:
+                log.write(_decode_output_line(line))
+
+        reader = threading.Thread(target=copy, daemon=True)
+        reader.start()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            reader.join()
+            raise
+        reader.join()
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, arguments)
 
 
 def log_provisioning_output(*messages: str) -> None:
@@ -166,6 +239,9 @@ def run_command(
 
     def run(arguments: list[str]) -> None:
         log = _provisioning_log.get()
+        if isinstance(log, _EchoLog):
+            _run_echoed(arguments, log, process_environment, timeout=1800)
+            return
         subprocess.run(
             arguments,
             check=True,

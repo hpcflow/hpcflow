@@ -2486,7 +2486,9 @@ def _make_env_CLI(app: BaseApp):
         "--json", "as_json", is_flag=True, help="Print a machine-readable result."
     )
     @click.option(
-        "--show-log", is_flag=True, help="Show the installer log after provisioning."
+        "--show-log",
+        is_flag=True,
+        help="Stream the installer log to stderr while provisioning.",
     )
     @click.option("--uv-executable", type=str)
     @click.option("--micromamba-executable", type=str)
@@ -2662,39 +2664,36 @@ def _make_env_CLI(app: BaseApp):
                         )
                     )
                     log_path = log.name
-                    if not as_json:
+                    if show_log:
+                        click.echo(f"Provisioning log ({log.name}):", err=True)
+                    elif not as_json:
                         progress = Console(file=sys.stderr).status(
                             "Provisioning environments..."
                         )
-                    output_context = capture_provisioning_output(log.file)
-                try:
-                    with progress, output_context:
-                        result = app.provision_environments(
-                            source,
-                            editable=editable,
-                            wheels=wheels,
-                            remote=remote,
-                            names=names,
-                            requirements=(
-                                {names[0]: dict(specifiers)} if specifiers else None
-                            ),
-                            method=method,
-                            with_method_specifier=with_method_specifier,
-                            variables=dict(variables),
-                            dry_run=dry_run,
-                            uv_executable=uv_executable,
-                            micromamba_executable=micromamba_executable,
-                            root=root,
-                            replace=replace,
-                            python_only=all_python,
-                            use_current=use_current,
-                        )
-                finally:
-                    if show_log and log is not None:
-                        log.seek(0)
-                        click.echo(f"Provisioning log ({log.name}):", err=True)
-                        for line in log:
-                            click.echo(line, nl=False, err=True)
+                    output_context = capture_provisioning_output(
+                        log.file, echo=sys.stderr if show_log else None
+                    )
+                with progress, output_context:
+                    result = app.provision_environments(
+                        source,
+                        editable=editable,
+                        wheels=wheels,
+                        remote=remote,
+                        names=names,
+                        requirements=(
+                            {names[0]: dict(specifiers)} if specifiers else None
+                        ),
+                        method=method,
+                        with_method_specifier=with_method_specifier,
+                        variables=dict(variables),
+                        dry_run=dry_run,
+                        uv_executable=uv_executable,
+                        micromamba_executable=micromamba_executable,
+                        root=root,
+                        replace=replace,
+                        python_only=all_python,
+                        use_current=use_current,
+                    )
         except (
             ProvisioningError,
             ValueError,

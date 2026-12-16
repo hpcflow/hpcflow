@@ -20,12 +20,14 @@ Provisioning shows a spinner in interactive terminals. On success, it reports th
 number of environments and the log path, then shows a table with each environment's
 specifiers, fingerprint, and outcome. Dry runs show a plan table instead. Installer
 output is saved in a per-run file under `logs` in the provisioning root. The command
-prints the log path even if provisioning fails. Use `--show-log` to also display
-the log after the run.
+prints the log path even if provisioning fails. Use `--show-log` to stream the log
+to stderr live, in place of the spinner, while still saving it.
 Dry runs do not create logs. Add `--json` for the machine-readable summary on stdout,
 including installation and resolution-record paths;
-the log path and any displayed log text go to stderr. Custom provisioners should
-use the common launcher for subprocesses whose output belongs in the log.
+the log path and any streamed log text go to stderr. Custom provisioners should
+use the common launcher for subprocesses whose output belongs in the log; output
+captured and logged after a command finishes, such as Docker transfers, appears
+only when that command ends.
 
 ### Keep multiple provisioning methods for one environment
 

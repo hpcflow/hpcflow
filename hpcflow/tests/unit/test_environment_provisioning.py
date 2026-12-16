@@ -1,7 +1,7 @@
 """Provisioning tests use local manifests; installers and downloads are isolated."""
 
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 import re
@@ -639,6 +639,35 @@ def test_cli_provision_captures_installer_log(monkeypatch, tmp_path, exit_code, 
     for message in ("application progress", "installer stdout", "installer stderr"):
         assert message in content.splitlines()
         assert (message in result.stderr.splitlines()) == show_log
+    if show_log:
+        assert result.stderr.splitlines()[0] == f"Provisioning log ({log}):"
+
+
+@pytest.mark.parametrize("exit_code", [0, 9])
+def test_provisioning_output_echo_is_live(tmp_path, exit_code):
+    from hpcflow.sdk.environments.provisioners.base import (
+        capture_provisioning_output,
+        run_command,
+    )
+
+    log, echo = StringIO(), StringIO()
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; print('installer stdout'); "
+        f"print('installer stderr', file=sys.stderr); sys.exit({exit_code})",
+    ]
+    with capture_provisioning_output(log, echo=echo):
+        print("application progress")
+        if exit_code:
+            with pytest.raises(subprocess.CalledProcessError) as error:
+                run_command(hf, command, [], tmp_path)
+            assert error.value.returncode == exit_code
+        else:
+            run_command(hf, command, [], tmp_path)
+        live = echo.getvalue().splitlines()
+    assert live == log.getvalue().splitlines()
+    assert set(live) == {"application progress", "installer stdout", "installer stderr"}
 
 
 def test_exclusive_lock_rejects_second_writer_and_releases(tmp_path):
