@@ -2395,6 +2395,38 @@ def test_all_python_uses_fewest_managed_installations(python_suite, tmp_path):
     assert not any(plan.current_environment for plan in plans.values())
 
 
+def test_setup_includes_catalogue_python_environments(python_suite: Path, tmp_path: Path):
+    profile = tmp_path / "site.yaml"
+    write_YAML_file({"config": {}, "provisioning": {"source": "selection.yaml"}}, profile)
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": python_suite.name,
+            "environments": {
+                "new_env": {
+                    "prefer": ["import"],
+                    "implementations": {"import": {"source": "site-recipes.yaml"}},
+                }
+            },
+        },
+        tmp_path / "selection.yaml",
+    )
+    write_YAML_file(
+        [{"name": "new_env", "setup": "echo site"}], tmp_path / "site-recipes.yaml"
+    )
+    root = tmp_path / "managed"
+    result = hf.setup_site("test-site", profile=profile, root=root, dry_run=True)
+    plans = {plan["name"]: plan for plan in result["environments"]}
+    assert len(plans) == len(result["environments"])
+    assert set(plans) == {"base_env", "plot_env", "new_env", "old_env"}
+    assert plans["new_env"]["method"] == "import"
+    assert plans["new_env"]["prefix"] is None
+    assert plans["base_env"]["prefix"] == plans["plot_env"]["prefix"]
+    assert set(plans["base_env"]["shared_by"]) == {"base_env", "plot_env"}
+    assert plans["old_env"]["prefix"] != plans["base_env"]["prefix"]
+    assert not root.exists()
+
+
 def test_conflicting_named_environments_suggest_all_python(python_suite):
     with pytest.raises(provision.ProvisioningError, match="--all-python"):
         provision.plan_environments(

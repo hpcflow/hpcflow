@@ -2452,7 +2452,7 @@ def _make_site_setup_CLI(app: BaseApp):
         editable,
         wheels,
     ):
-        """Configure a site and provision its selected execution environments."""
+        """Configure a site and provision its selected environments and Python suite."""
         from hpcflow.sdk.environments import ProvisioningError
 
         if show_log and dry_run:

@@ -173,6 +173,7 @@ def plan_environments(
     wheels: Sequence[str | Path] = (),
     python_only: bool = False,
     use_current: bool = False,
+    include_catalogue_python: bool = False,
 ) -> list[ProvisionPlan]:
     """Resolve inputs and preferences without downloading tools or running commands.
 
@@ -183,9 +184,10 @@ def plan_environments(
     with that installation are provisioned in managed environments.
     ``with_method_specifier`` adds the selected backend to the saved environment
     specifiers without changing catalogue selection or installation identity.
+    ``include_catalogue_python`` adds the catalogue's Python-only environments to
+    the site selections and groups compatible Python installations.
     """
     source = str(app.resolve_import_path(source, remote=remote))
-    selection_source = source
     if use_current and (editable or wheels):
         raise ProvisioningError(
             "The active environment already contains the application; "
@@ -224,6 +226,7 @@ def plan_environments(
             requirements or {},
             variables or {},
             include=is_python_only if python_only else None,
+            include_catalogue=is_python_only if include_catalogue_python else None,
         )
     except (ValueError, MissingVariableSubstitutionError) as exc:
         raise ProvisioningError(str(exc)) from exc
@@ -235,7 +238,7 @@ def plan_environments(
         if root is not None
         else app.user_data_dir / "provisioning"
     )
-    for name, definition, implementation_origins in definitions:
+    for name, definition, implementation_origins, selection_source in definitions:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
             raise ProvisioningError(f"Invalid environment name: {name!r}")
         if set(definition) - {"specifiers", "prefer", "implementations", "setup"}:
@@ -382,9 +385,12 @@ def plan_environments(
         raise ProvisioningError(
             "Application wheels require a Python implementation with application verification enabled."
         )
-    if python_only or use_current:
+    if python_only or use_current or include_catalogue_python:
         plans = _share_installations(
-            plans, managed, use_current=use_current, allow_multiple=python_only
+            plans,
+            managed,
+            use_current=use_current,
+            allow_multiple=python_only or include_catalogue_python,
         )
     return plans
 
@@ -533,8 +539,8 @@ def _share_installations(
     """Bind compatible Python environments to shared installations.
 
     Plans with the same installation policy whose locks select the same version of
-    every shared package for the target interpreter are grouped into the fewest
-    installations. With ``use_current``, the largest group supported by the active
+    every shared package are grouped into the fewest installations, leaving other
+    plans unchanged. With ``use_current``, the largest group supported by the active
     interpreter is installed into the active environment.
     """
 
@@ -579,7 +585,11 @@ def _share_installations(
     def names(group: Sequence[int]) -> str:
         return ", ".join(plans[index].name for index in group)
 
-    remaining = list(range(len(plans)))
+    remaining = [
+        index
+        for index, plan in enumerate(plans)
+        if plan.provider is not None and plan.provider.python_only
+    ]
     current_group: list[int] | None = None
     interpreter = None
     current_environment = _marker_environment()
@@ -615,7 +625,7 @@ def _share_installations(
             + ". Provision them separately, or use --all-python to provision the "
             "fewest installations needed."
         )
-    result: list[ProvisionPlan | None] = [None] * len(plans)
+    result = list(plans)
     for group in ([current_group] if current_group else []) + groups:
         members = [plans[index] for index in group]
         current = group is current_group
@@ -683,7 +693,7 @@ def _share_installations(
                 current_environment=current,
                 shared_by=tuple(p.name for p in members),
             )
-    return [plan for plan in result if plan is not None]
+    return result
 
 
 def _record_resolution(
@@ -1067,7 +1077,7 @@ def setup_site(
     editable: Sequence[str | Path] = (),
     wheels: Sequence[str | Path] = (),
 ) -> dict[str, Any]:
-    """Import the site's existing config format and apply its optional provisioning plan."""
+    """Import site configuration and apply its optional plan plus catalogue Python suite."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", site):
         raise ProvisioningError("Invalid site name.")
     source = (
@@ -1108,6 +1118,7 @@ def setup_site(
             root=root,
             editable=editable,
             wheels=wheels,
+            include_catalogue_python=True,
         )
     if not plans and (editable or wheels):
         raise ProvisioningError(

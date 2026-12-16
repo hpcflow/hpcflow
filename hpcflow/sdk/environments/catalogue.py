@@ -194,11 +194,13 @@ def select_definitions(
     requirements: Mapping[str, Mapping[str, str]],
     variables: Mapping[str, str],
     include: Callable[[str, Mapping[str, Any]], bool] | None = None,
-) -> list[tuple[str, dict[str, Any], dict[str, tuple[str, str | None]]]]:
+    include_catalogue: Callable[[str, Mapping[str, Any]], bool] | None = None,
+) -> list[tuple[str, dict[str, Any], dict[str, tuple[str, str | None]], str]]:
     """Select one definition per environment.
 
     ``include`` filters merged definitions before their variables are substituted,
     so excluded environments do not require their variables.
+    ``include_catalogue`` can add catalogue definitions not selected by the site.
     """
     document, catalogue_source, selections = _load_catalogue(app, source, variables)
     environments = _environment_names(
@@ -218,10 +220,22 @@ def select_definitions(
     unknown = set(requested) - available.keys()
     if unknown:
         raise ValueError(f"Unknown provisioning environments: {sorted(unknown)}")
+    extra = (
+        [
+            name
+            for name in environments
+            if name not in requested and (selections is None or name not in selections)
+        ]
+        if include_catalogue is not None
+        else []
+    )
     result = []
-    for name in dict.fromkeys(requested):
+    for name in dict.fromkeys([*requested, *extra]):
+        from_catalogue = name in extra
         selection = (
-            _site_selection(selections[name], name) if selections is not None else {}
+            _site_selection(selections[name], name)
+            if selections is not None and not from_catalogue
+            else {}
         )
         constraints = mapping(
             substitute(selection.get("specifiers", {}), variables), "Selection specifiers"
@@ -262,7 +276,8 @@ def select_definitions(
         definition.update(
             {key: selection[key] for key in ("prefer", "setup") if key in selection}
         )
-        if include is not None and not include(name, definition):
+        predicate = include_catalogue if from_catalogue else include
+        if predicate is not None and not predicate(name, definition):
             continue
         result.append(
             (
@@ -286,6 +301,7 @@ def select_definitions(
                     )
                     for method in implementations
                 },
+                catalogue_source if from_catalogue else source,
             )
         )
     return result

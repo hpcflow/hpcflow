@@ -373,10 +373,11 @@
     to stream the saved setup log to stderr instead of showing the spinner.
     Use ``--json`` for a machine-readable summary on stdout.
 
-    This requires provisioning metadata in the site's configuration repository.
-    Existing profiles without that metadata import configuration only and report
-    that no provisioning plan is present. The initial CSD3 profile still needs this
-    metadata and curated locks.
+    With provisioning metadata, setup provisions the site selections and the
+    referenced catalogue's Python-only suite. Site selections take precedence
+    by environment name, and Python environments with compatible locks share an
+    installation. Profiles without provisioning metadata import configuration
+    only.
 
     A site selection manifest that references a site-local catalogue replaces
     the built-in catalogue for that setup; it does not fall back to built-in

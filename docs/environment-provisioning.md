@@ -247,8 +247,11 @@ a version. The Python API also accepts several environment requirements at once.
 Ambiguous versions fail; selection never guesses the newest scientific software.
 
 `setup` resolves `SITE.yaml` through the existing `remote_import_dir`, including its
-configuration override. It imports the site's configuration and provisions the selected
-environments. `--profile FILE_OR_URL` permits a local site profile while developing
+configuration override. It imports the site's configuration. With provisioning
+metadata, it provisions the site selections plus the referenced catalogue's
+Python-only suite. Explicit site selections take precedence by environment name,
+and compatible Python locks share installations as with `env provision --all-python`.
+`--profile FILE_OR_URL` permits a local site profile while developing
 metadata. `--root PATH` selects a persistent installation directory accessible to compute
 nodes. Registered executable paths are absolute, so choose this location before setup.
 Use `--dry-run` to preview the site profile and selected environments without
