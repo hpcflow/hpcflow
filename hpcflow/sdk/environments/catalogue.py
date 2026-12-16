@@ -123,6 +123,70 @@ def _environment_names(app: BaseApp, values: Mapping[str, Any]) -> dict[str, Any
     return result
 
 
+def _site_selection(raw: Any, name: str) -> dict[str, Any]:
+    selection = mapping(raw, "Site selection")
+    if selection.keys() - {"specifiers", "prefer", "setup", "implementations"}:
+        raise ValueError(f"Unknown site selection settings for {name}.")
+    return selection
+
+
+def _selected_variants(
+    environments: Mapping[str, Any],
+    name: str,
+    selection: Mapping[str, Any],
+    variables: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    variants = _variants(environments[name], name) if name in environments else []
+    if "implementations" not in selection:
+        if not variants:
+            raise ValueError(
+                f"No catalogue definition or site implementations for {name!r}."
+            )
+        return variants
+    if not mapping(selection["implementations"], "Site implementations"):
+        raise ValueError(f"Site implementations for {name!r} cannot be empty.")
+    specifiers = mapping(
+        substitute(selection.get("specifiers", {}), variables), "Selection specifiers"
+    )
+    if not any(
+        specifiers.items()
+        <= mapping(
+            substitute(variant.get("specifiers", {}), variables), "specifiers"
+        ).items()
+        for variant in variants
+    ):
+        return [{"specifiers": specifiers}]
+    return variants
+
+
+def _environment_implementations(
+    definition: Mapping[str, Any],
+    installations: Mapping[str, Any],
+    selection: Mapping[str, Any],
+    name: str,
+) -> tuple[dict[str, Any], str | None]:
+    installation = definition.get("installation")
+    if installation is not None:
+        if not isinstance(installation, str) or installation not in installations:
+            raise ValueError(
+                f"Unknown installation reference for {name!r}: {installation!r}"
+            )
+        if "implementations" in definition:
+            raise ValueError(
+                "Choose an installation reference or inline implementations, not both."
+            )
+        definition = mapping(installations[installation], "Installation")
+        if definition.keys() != {"implementations"}:
+            raise ValueError(
+                "An installation must contain exactly an implementations mapping."
+            )
+    site_methods = mapping(selection.get("implementations", {}), "Site implementations")
+    inherited = mapping(
+        definition.get("implementations", {} if site_methods else None), "implementations"
+    )
+    return {**inherited, **site_methods}, installation
+
+
 def select_definitions(
     app: BaseApp,
     source: str,
@@ -130,13 +194,13 @@ def select_definitions(
     requirements: Mapping[str, Mapping[str, str]],
     variables: Mapping[str, str],
     include: Callable[[str, Mapping[str, Any]], bool] | None = None,
-) -> list[tuple[str, dict[str, Any], str, str | None]]:
+) -> list[tuple[str, dict[str, Any], dict[str, tuple[str, str | None]]]]:
     """Select one definition per environment.
 
     ``include`` filters merged definitions before their variables are substituted,
     so excluded environments do not require their variables.
     """
-    document, source, selections = _load_catalogue(app, source, variables)
+    document, catalogue_source, selections = _load_catalogue(app, source, variables)
     environments = _environment_names(
         app, mapping(document.get("environments"), "environments")
     )
@@ -157,13 +221,10 @@ def select_definitions(
     result = []
     for name in dict.fromkeys(requested):
         selection = (
-            mapping(selections[name], "Site selection") if selections is not None else {}
+            _site_selection(selections[name], name) if selections is not None else {}
         )
-        selection = mapping(substitute(selection, variables), "Site selection")
-        if selection.keys() - {"specifiers", "prefer", "setup"}:
-            raise ValueError(f"Unknown site selection settings for {name}.")
         constraints = mapping(
-            selection.get("specifiers", {}), "Selection specifiers"
+            substitute(selection.get("specifiers", {}), variables), "Selection specifiers"
         ).copy()
         for key, value in mapping(
             requirements.get(name, {}), "Requirement specifiers"
@@ -175,10 +236,9 @@ def select_definitions(
             constraints[key] = value
         if any(not isinstance(value, str) for value in constraints.values()):
             raise ValueError("Requirement specifier values must be strings.")
-        variants = _variants(environments.get(name), name)
+        variants = _selected_variants(environments, name, selection, variables)
         matches = []
-        for raw in variants:
-            variant = mapping(raw, f"Environment {name}")
+        for variant in variants:
             specifiers = mapping(
                 substitute(variant.get("specifiers", {}), variables), "specifiers"
             )
@@ -194,33 +254,38 @@ def select_definitions(
             )
         definition = dict(matches[0])
         definition.pop("default", None)
-        installation = definition.pop("installation", None)
-        if installation is not None:
-            if not isinstance(installation, str) or installation not in installations:
-                raise ValueError(
-                    f"Unknown installation reference for {name!r}: {installation!r}"
-                )
-            if "implementations" in definition:
-                raise ValueError(
-                    "Choose an installation reference or inline implementations, not both."
-                )
-            installation_definition = mapping(installations[installation], "Installation")
-            if installation_definition.keys() != {"implementations"}:
-                raise ValueError(
-                    "An installation must contain exactly an implementations mapping."
-                )
-            definition["implementations"] = installation_definition["implementations"]
+        implementations, installation = _environment_implementations(
+            definition, installations, selection, name
+        )
+        definition.pop("installation", None)
+        definition["implementations"] = implementations
         definition.update(
-            {key: value for key, value in selection.items() if key != "specifiers"}
+            {key: selection[key] for key in ("prefer", "setup") if key in selection}
         )
         if include is not None and not include(name, definition):
             continue
         result.append(
             (
                 name,
-                mapping(substitute(definition, variables), "Definition"),
-                source,
-                installation,
+                {
+                    **substitute(
+                        {
+                            key: value
+                            for key, value in definition.items()
+                            if key != "implementations"
+                        },
+                        variables,
+                    ),
+                    "implementations": implementations,
+                },
+                {
+                    method: (
+                        (source, None)
+                        if method in selection.get("implementations", {})
+                        else (catalogue_source, installation)
+                    )
+                    for method in implementations
+                },
             )
         )
     return result
@@ -246,7 +311,8 @@ def describe_catalogue(
 ) -> list[dict[str, Any]]:
     """List choices without evaluating recipes, reading locks or running tools."""
     source = str(app.resolve_import_path(source, remote=remote))
-    document, source, selections = _load_catalogue(app, source, variables or {})
+    variables = variables or {}
+    document, _, selections = _load_catalogue(app, source, variables)
     environments = _environment_names(
         app, mapping(document.get("environments"), "environments")
     )
@@ -264,29 +330,23 @@ def describe_catalogue(
         raise ValueError(f"Unknown provisioning environments: {sorted(unknown)}")
     rows = []
     for name in requested:
-        variants = _variants(environments.get(name), name)
         selection = (
-            mapping(available[name], "Selection") if selections is not None else {}
+            _site_selection(available[name], name) if selections is not None else {}
         )
+        variants = _selected_variants(environments, name, selection, variables)
         constraints = mapping(
-            substitute(selection.get("specifiers", {}), variables or {}), "specifiers"
+            substitute(selection.get("specifiers", {}), variables), "specifiers"
         )
         for variant in variants:
-            specifiers = mapping(variant.get("specifiers", {}), "specifiers")
+            specifiers = mapping(
+                substitute(variant.get("specifiers", {}), variables), "specifiers"
+            )
             if not all(
                 specifiers.get(key) == value for key, value in constraints.items()
             ):
                 continue
-            definition = variant
-            if "installation" in variant:
-                reference = variant["installation"]
-                if not isinstance(reference, str) or reference not in installations:
-                    raise ValueError(
-                        f"Unknown installation reference for {name!r}: {reference!r}"
-                    )
-                definition = mapping(installations[reference], "Installation")
-            implementations = mapping(
-                definition.get("implementations"), "implementations"
+            implementations, _ = _environment_implementations(
+                variant, installations, selection, name
             )
             rows.append(
                 {
@@ -298,8 +358,11 @@ def describe_catalogue(
                         method
                         for method, implementation in implementations.items()
                         if platform_matches(
-                            mapping(implementation, "Implementation").get(
-                                "platforms", ["nt", "posix"]
+                            substitute(
+                                mapping(implementation, "Implementation").get(
+                                    "platforms", ["nt", "posix"]
+                                ),
+                                variables,
                             )
                         )
                     ],

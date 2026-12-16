@@ -3,6 +3,7 @@ Command line interface implementation.
 """
 
 from __future__ import annotations
+from collections.abc import Iterator
 import contextlib
 from datetime import datetime, timezone
 import json
@@ -15,8 +16,12 @@ import time
 import click
 from colorama import init as colorama_init
 from termcolor import colored  # type: ignore
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
+from rich import box
+from rich.console import Console
 from rich.pretty import pprint
+from rich.table import Table
+from rich.text import Text
 
 from hpcflow import __version__, _app_name
 from hpcflow.sdk.config.cli import get_config_CLI
@@ -2310,6 +2315,90 @@ def _editable_options(function):
     )(function)
 
 
+@contextlib.contextmanager
+def _provisioning_cli_output(
+    app: BaseApp,
+    root: Path | None,
+    *,
+    dry_run: bool,
+    as_json: bool,
+    show_log: bool,
+    status: str,
+) -> Iterator[str | None]:
+    from hpcflow.sdk.environments.provisioners.base import capture_provisioning_output
+
+    if dry_run:
+        output = (
+            contextlib.redirect_stdout(sys.stderr)
+            if as_json
+            else contextlib.nullcontext()
+        )
+        with output:
+            yield None
+        return
+
+    managed = (
+        root.expanduser().resolve()
+        if root is not None
+        else (app.user_data_dir / "provisioning")
+    )
+    log_dir = managed / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w+",
+        encoding="utf-8",
+        errors="replace",
+        newline="\n",
+        buffering=1,
+        dir=log_dir,
+        prefix="provision-",
+        suffix=".log",
+        delete=False,
+    ) as log:
+        progress: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
+        stderr = sys.stderr
+        if show_log:
+            click.echo(f"Provisioning log ({log.name}):", err=True)
+        elif not as_json:
+            progress = Console(file=stderr).status(status)
+        with progress, capture_provisioning_output(
+            log.file, echo=stderr if show_log else None
+        ):
+            yield log.name
+
+
+def _print_provisioning_table(summary: list[dict[str, Any]]) -> None:
+    table = Table(
+        "Environment",
+        "Specifiers",
+        "Method",
+        "Fingerprint",
+        "Status",
+        "Verified",
+        box=box.SIMPLE,
+        padding=(0, 1, 0, 0),
+        pad_edge=False,
+        show_edge=False,
+    )
+    table.columns[0].overflow = "fold"
+    table.columns[1].overflow = "fold"
+    table.columns[3].no_wrap = True
+    for item in summary:
+        specifiers = ", ".join(
+            f"{key}={value}" for key, value in item["specifiers"].items()
+        )
+        verified = item.get("verified")
+        table.add_row(
+            Text(item["name"]),
+            Text(specifiers or "-"),
+            Text(item["method"]),
+            item["fingerprint"],
+            Text(item.get("status", "planned")),
+            "-" if verified is None else "yes" if verified else "no",
+        )
+    Console().print(table)
+
+
 def _make_site_setup_CLI(app: BaseApp):
     @click.command("setup")
     @_editable_options
@@ -2325,6 +2414,10 @@ def _make_site_setup_CLI(app: BaseApp):
         is_flag=True,
         help="Resolve the plan without changing configuration or installing environments.",
     )
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    @click.option("--show-log", is_flag=True, help="Stream the setup log to stderr.")
     @click.option(
         "--uv-executable",
         type=str,
@@ -2350,6 +2443,8 @@ def _make_site_setup_CLI(app: BaseApp):
         profile,
         variables,
         dry_run,
+        as_json,
+        show_log,
         uv_executable,
         micromamba_executable,
         root,
@@ -2360,19 +2455,30 @@ def _make_site_setup_CLI(app: BaseApp):
         """Configure a site and provision its selected execution environments."""
         from hpcflow.sdk.environments import ProvisioningError
 
+        if show_log and dry_run:
+            raise click.UsageError("--show-log cannot be used with --dry-run.")
+        log_path = None
         try:
-            result = app.setup_site(
-                site,
-                editable=editable,
-                wheels=wheels,
-                profile=profile,
-                variables=dict(variables),
+            with _provisioning_cli_output(
+                app,
+                root,
                 dry_run=dry_run,
-                uv_executable=uv_executable,
-                micromamba_executable=micromamba_executable,
-                root=root,
-                replace=replace,
-            )
+                as_json=as_json,
+                show_log=show_log,
+                status=f"Setting up site {site}...",
+            ) as log_path:
+                result = app.setup_site(
+                    site,
+                    editable=editable,
+                    wheels=wheels,
+                    profile=profile,
+                    variables=dict(variables),
+                    dry_run=dry_run,
+                    uv_executable=uv_executable,
+                    micromamba_executable=micromamba_executable,
+                    root=root,
+                    replace=replace,
+                )
         except (
             ProvisioningError,
             ValueError,
@@ -2380,19 +2486,31 @@ def _make_site_setup_CLI(app: BaseApp):
             RuntimeError,
             subprocess.SubprocessError,
         ) as exc:
-            raise click.ClickException(str(exc)) from exc
-        summary = {
-            **result,
-            "environments": [
-                {key: value for key, value in item.items() if key != "resolution"}
-                for item in result["environments"]
-            ],
-        }
-        click.echo(json.dumps(summary, indent=2))
+            message = str(exc)
+            if log_path is not None:
+                message += f"\nSee log at {log_path} for details."
+            raise click.ClickException(message) from exc
+        environments = [
+            {key: value for key, value in item.items() if key != "resolution"}
+            for item in result["environments"]
+        ]
+        if as_json:
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.", err=True)
+            click.echo(json.dumps({**result, "environments": environments}, indent=2))
+            return
+        click.echo(
+            f"Site setup plan: {site}" if dry_run else f"Site setup completed: {site}"
+        )
+        click.echo(f"Profile: {result['profile']}")
+        if log_path is not None:
+            click.echo(f"See log at {log_path} for details.")
         if result["configuration_only"]:
             click.echo(
                 "This site profile has no provisioning plan; only configuration is covered."
             )
+        elif environments:
+            _print_provisioning_table(environments)
 
     return setup
 
@@ -2524,11 +2642,6 @@ def _make_env_CLI(app: BaseApp):
         site-specific variables; it never silently skips missing requirements.
         """
         from hpcflow.sdk.environments import ProvisioningError
-        from hpcflow.sdk.environments.provisioners.base import capture_provisioning_output
-        from rich import box
-        from rich.console import Console
-        from rich.table import Table
-        from rich.text import Text
 
         names = tuple(dict.fromkeys((*environment_names, *names)))
         if sum((all_envs, all_python, show_choices, show_info)) > 1:
@@ -2632,68 +2745,32 @@ def _make_env_CLI(app: BaseApp):
                 ):
                     click.echo("* Method declared for another platform.")
                 return
-            with contextlib.ExitStack() as stack:
-                log = None
-                progress: contextlib.AbstractContextManager[object] = (
-                    contextlib.nullcontext()
+            with _provisioning_cli_output(
+                app,
+                root,
+                dry_run=dry_run,
+                as_json=as_json,
+                show_log=show_log,
+                status="Provisioning environments...",
+            ) as log_path:
+                result = app.provision_environments(
+                    source,
+                    editable=editable,
+                    wheels=wheels,
+                    remote=remote,
+                    names=names,
+                    requirements={names[0]: dict(specifiers)} if specifiers else None,
+                    method=method,
+                    with_method_specifier=with_method_specifier,
+                    variables=dict(variables),
+                    dry_run=dry_run,
+                    uv_executable=uv_executable,
+                    micromamba_executable=micromamba_executable,
+                    root=root,
+                    replace=replace,
+                    python_only=all_python,
+                    use_current=use_current,
                 )
-                output_context: contextlib.AbstractContextManager[object] = (
-                    contextlib.redirect_stdout(sys.stderr)
-                    if as_json
-                    else contextlib.nullcontext()
-                )
-                if not dry_run:
-                    managed = (
-                        root.expanduser().resolve()
-                        if root is not None
-                        else app.user_data_dir / "provisioning"
-                    )
-                    log_dir = managed / "logs"
-                    log_dir.mkdir(parents=True, exist_ok=True)
-                    log = stack.enter_context(
-                        tempfile.NamedTemporaryFile(
-                            mode="w+",
-                            encoding="utf-8",
-                            errors="replace",
-                            newline="\n",
-                            buffering=1,
-                            dir=log_dir,
-                            prefix="provision-",
-                            suffix=".log",
-                            delete=False,
-                        )
-                    )
-                    log_path = log.name
-                    if show_log:
-                        click.echo(f"Provisioning log ({log.name}):", err=True)
-                    elif not as_json:
-                        progress = Console(file=sys.stderr).status(
-                            "Provisioning environments..."
-                        )
-                    output_context = capture_provisioning_output(
-                        log.file, echo=sys.stderr if show_log else None
-                    )
-                with progress, output_context:
-                    result = app.provision_environments(
-                        source,
-                        editable=editable,
-                        wheels=wheels,
-                        remote=remote,
-                        names=names,
-                        requirements=(
-                            {names[0]: dict(specifiers)} if specifiers else None
-                        ),
-                        method=method,
-                        with_method_specifier=with_method_specifier,
-                        variables=dict(variables),
-                        dry_run=dry_run,
-                        uv_executable=uv_executable,
-                        micromamba_executable=micromamba_executable,
-                        root=root,
-                        replace=replace,
-                        python_only=all_python,
-                        use_current=use_current,
-                    )
         except (
             ProvisioningError,
             ValueError,
@@ -2727,35 +2804,7 @@ def _make_env_CLI(app: BaseApp):
             click.echo(f"Provisioning completed successfully for {count} {noun}.")
             click.echo(f"See log at {log_path} for details.")
 
-        table = Table(
-            "Environment",
-            "Specifiers",
-            "Method",
-            "Fingerprint",
-            "Status",
-            "Verified",
-            box=box.SIMPLE,
-            padding=(0, 1, 0, 0),
-            pad_edge=False,
-            show_edge=False,
-        )
-        table.columns[0].overflow = "fold"
-        table.columns[1].overflow = "fold"
-        table.columns[3].no_wrap = True
-        for item in summary:
-            specifiers_fmt = ", ".join(
-                f"{key}={value}" for key, value in item["specifiers"].items()
-            )
-            verified = item.get("verified")
-            table.add_row(
-                Text(item["name"]),
-                Text(specifiers_fmt or "-"),
-                Text(item["method"]),
-                item["fingerprint"],
-                Text(item.get("status", "planned")),
-                "-" if verified is None else "yes" if verified else "no",
-            )
-        Console().print(table)
+        _print_provisioning_table(summary)
 
     @env.command("status")
     @click.option(

@@ -368,10 +368,22 @@
         {{ app_package_name }} setup cambridge-CSD3 --dry-run
         {{ app_package_name }} setup cambridge-CSD3
 
+    The dry run shows the resolved profile and environment plan without changing
+    configuration or installing software. When applying setup, use ``--show-log``
+    to stream the saved setup log to stderr instead of showing the spinner.
+    Use ``--json`` for a machine-readable summary on stdout.
+
     This requires provisioning metadata in the site's configuration repository.
     Existing profiles without that metadata import configuration only and report
     that no provisioning plan is present. The initial CSD3 profile still needs this
     metadata and curated locks.
+
+    A site selection manifest that references a site-local catalogue replaces
+    the built-in catalogue for that setup; it does not fall back to built-in
+    definitions for missing environments. A nearby ``catalogue.yaml`` is ignored
+    unless referenced. To reuse application-provided definitions and add site
+    environments or implementations, reference ``builtin://catalogue.yaml`` in
+    the selection manifest and declare the additions there.
 
     Use ``--profile PATH`` to try a local site profile and ``--root PATH`` to select
     a persistent installation directory accessible from compute nodes. Repeat runs

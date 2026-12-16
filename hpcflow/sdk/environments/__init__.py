@@ -211,9 +211,7 @@ def plan_environments(
             if not isinstance(allowed, list) or not platform_matches(allowed):
                 continue
             try:
-                return implementation_class(
-                    app, candidate, implementation
-                ).python_only
+                return implementation_class(app, candidate, implementation).python_only
             except ValueError:
                 return False
         return False
@@ -237,7 +235,7 @@ def plan_environments(
         if root is not None
         else app.user_data_dir / "provisioning"
     )
-    for name, definition, definition_source, installation in definitions:
+    for name, definition, implementation_origins in definitions:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
             raise ProvisioningError(f"Invalid environment name: {name!r}")
         if set(definition) - {"specifiers", "prefer", "implementations", "setup"}:
@@ -256,9 +254,13 @@ def plan_environments(
             if candidate not in choices:
                 continue
             implementation = _mapping(choices[candidate], f"Implementation {candidate}")
-            allowed = _strings(
-                implementation.get("platforms", ["nt", "posix"]), "platforms"
-            )
+            try:
+                selectors = substitute(
+                    implementation.get("platforms", ["nt", "posix"]), variables or {}
+                )
+            except MissingVariableSubstitutionError as exc:
+                raise ProvisioningError(str(exc)) from exc
+            allowed = _strings(selectors, "platforms")
             if platform_matches(allowed):
                 selected = candidate, implementation
                 break
@@ -267,23 +269,24 @@ def plan_environments(
                 f"No supported implementation for {name!r}; preferences: {preferences!r}."
             )
         backend, implementation = selected
+        definition_source, installation = implementation_origins[backend]
         add_method = with_method_specifier and "method" not in specifiers
         if with_method_specifier and not add_method and specifiers["method"] != backend:
             raise ProvisioningError(
                 f"Environment {name!r} already declares method={specifiers['method']!r}; "
                 f"cannot tag it with {backend!r}."
             )
-        implementation = dict(implementation)
-        implementation["setup"] = [
-            *_strings(definition.get("setup", []), "setup"),
-            *_strings(implementation.get("setup", []), "setup"),
-        ]
         try:
+            implementation = substitute(implementation, variables or {})
+            implementation["setup"] = [
+                *_strings(definition.get("setup", []), "setup"),
+                *_strings(implementation.get("setup", []), "setup"),
+            ]
             provider = create_implementation(
                 app, backend, name, specifiers, implementation
             )
             lock_bytes = provider.prepare(definition_source, variables or {})
-        except ValueError as exc:
+        except (ValueError, MissingVariableSubstitutionError) as exc:
             raise ProvisioningError(str(exc)) from exc
         if use_current and not provider.python_only:
             raise ProvisioningError(
@@ -311,7 +314,10 @@ def plan_environments(
                         r"^([A-Za-z0-9_.-]+)(?:\[.*?\])?\s*(?:[=<>!~@])",
                         line.strip(),
                     )
-                    if match and applications.canonical_name(match[1]) in application_names:
+                    if (
+                        match
+                        and applications.canonical_name(match[1]) in application_names
+                    ):
                         raise ProvisioningError(
                             "Keep application/SDK packages out of dependency locks; export them separately with --no-emit-package."
                         )
@@ -337,9 +343,7 @@ def plan_environments(
             identity["application_packages"] = [
                 package.identity() for package in application_packages
             ]
-        selected_sources = (
-            editable_sources if provider.accepts_editable_sources() else ()
-        )
+        selected_sources = editable_sources if provider.accepts_editable_sources() else ()
         if selected_sources:
             identity["editable_sources"] = [
                 source.identity() for source in selected_sources
@@ -462,9 +466,7 @@ def _merge_locks(
                 hashes | (previous[1] if previous else frozenset()),
             )
     return "".join(
-        requirement
-        + "".join(f" \\\n    {item}" for item in sorted(hashes))
-        + "\n"
+        requirement + "".join(f" \\\n    {item}" for item in sorted(hashes)) + "\n"
         for _, (requirement, hashes) in sorted(merged.items())
     ).encode("utf-8")
 
@@ -602,9 +604,7 @@ def _share_installations(
     groups = partition(
         remaining,
         True,
-        lambda index: _marker_environment(
-            str(plans[index].implementation.get("python"))
-        ),
+        lambda index: _marker_environment(str(plans[index].implementation.get("python"))),
     )
     if not allow_multiple and len(groups) > (0 if use_current else 1):
         conflicting = ([current_group] if current_group else []) + groups

@@ -251,6 +251,12 @@ configuration override. It imports the site's configuration and provisions the s
 environments. `--profile FILE_OR_URL` permits a local site profile while developing
 metadata. `--root PATH` selects a persistent installation directory accessible to compute
 nodes. Registered executable paths are absolute, so choose this location before setup.
+Use `--dry-run` to preview the site profile and selected environments without
+changing configuration, installing software, or creating a log. Applying setup
+saves a log under the provisioning root's `logs` directory and reports its path
+even on failure. Use `--show-log` to stream it to stderr instead of showing the
+spinner. Use `--json` for a machine-readable summary on stdout; the log and its
+path go to stderr in that mode.
 
 **MatFlow now has a development catalogue with UV locks and pinned DAMASK Docker
 images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.12/3.13;
@@ -366,6 +372,12 @@ environments:
     prefer: [uv]
     # Optional commands run for installation, verification and workflow execution.
     # setup: ["module load ..."]
+  damask_env:
+    specifiers: {version: "3.1.0", site: cambridge-CSD3, build: ib}
+    prefer: [import]
+    implementations:
+      import:
+        source: installed-environments.yaml
 ```
 
 The existing site profile retains its `invocation` and `config` sections and adds:
@@ -378,19 +390,30 @@ provisioning:
 
 Alternatively `provisioning.source` can directly reference `builtin://catalogue.yaml`,
 with `provisioning.requirements` mapping environment names to required specifiers.
-A selection manifest can reference a relative local/remote catalogue instead of a
-built-in one. Catalogue chaining is deliberately unsupported. Site setup preserves
-previously registered environment sources across repeat imports.
+A selection manifest can reference a relative local/remote catalogue instead of the
+built-in one. That is a replacement, not an extension: only definitions in the
+referenced catalogue are available, and missing definitions do not fall back to the
+built-in catalogue. A catalogue file beside a site profile is ignored unless the
+selection manifest explicitly references it. To inherit built-in definitions and
+add site-specific environments or implementations, reference
+`builtin://catalogue.yaml` and declare the site additions in the selection manifest.
+Catalogue chaining is deliberately unsupported. Site setup preserves previously
+registered environment sources across repeat imports.
 
-Site version constraints and explicit caller requirements must agree. Site preferences
-can select an implementation but cannot silently change a requested software version.
+Site version constraints and explicit caller requirements must agree. A selection can
+add implementations to a matching catalogue variant, or replace a method by supplying
+its complete definition under the same method key. Other methods remain available.
+Use `prefer` to choose among them. If the selection's specifiers match no variant, a
+nonempty `implementations` mapping defines a site-only variant with those specifiers.
+The same syntax defines a new environment name. None of these changes modifies the
+referenced catalogue.
 Shared setup commands affect installation identity; aliases with different site setup
 therefore do not accidentally reuse the same installation.
 
-Asset references are contained relative paths, resolved against the catalogue owning
-the recipe, rather than against the site selection file. `..` traversal and absolute
-asset references are rejected. `--var KEY VALUE` uses existing variable substitution;
-unselected environment variants and imported recipes do not require their variables.
+Relative assets resolve against the file declaring the implementation: the catalogue
+for inherited methods, and the selection manifest for site methods. `..` traversal
+and absolute asset references are rejected. `--var KEY VALUE` uses existing variable
+substitution; an unselected method's recipe and installer settings are not evaluated.
 
 ## UV provisioning and verification
 

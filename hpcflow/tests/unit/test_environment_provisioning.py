@@ -569,6 +569,73 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
     assert "no provisioning plan" in result.output
 
 
+def test_cli_site_setup_plan(manifest: Path, tmp_path: Path) -> None:
+    profile = tmp_path / "site.yaml"
+    write_YAML_file(
+        {"config": {}, "provisioning": {"source": manifest.name, "prefer": ["uv"]}},
+        profile,
+    )
+    root = tmp_path / "managed"
+    args = ["test-site", "--profile", str(profile), "--root", str(root), "--dry-run"]
+    cli, runner = _make_site_setup_CLI(hf), CliRunner()
+    before = hf.config.config_file_contents
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert "Site setup plan: test-site" in result.stdout
+    assert f"Profile: {profile}" in result.stdout
+    assert re.search(
+        r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", result.stdout
+    )
+
+    structured = runner.invoke(cli, [*args, "--json"])
+    assert structured.exit_code == 0, structured.output
+    summary = json.loads(structured.stdout)
+    assert summary["site"] == "test-site"
+    assert summary["environments"][0]["method"] == "uv"
+
+    invalid = runner.invoke(cli, [*args, "--show-log"])
+    assert invalid.exit_code == 2, invalid.output
+    assert "--show-log cannot be used with --dry-run" in invalid.stderr
+    assert not root.exists()
+    assert hf.config.config_file_contents == before
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_cli_site_setup_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fail: bool
+) -> None:
+    def setup_site(site: str, **kwargs: object) -> dict[str, object]:
+        print("Applying site configuration")
+        if fail:
+            raise provision.ProvisioningError("Installer failed")
+        return {
+            "site": site,
+            "profile": "test-site.yaml",
+            "configuration_only": True,
+            "environments": [],
+        }
+
+    monkeypatch.setattr(hf, "setup_site", setup_site)
+    result = CliRunner().invoke(
+        _make_site_setup_CLI(hf),
+        ["test-site", "--root", str(tmp_path), "--show-log", "--json"],
+    )
+    (log,) = (tmp_path / "logs").glob("provision-*.log")
+    assert result.stderr.splitlines()[:2] == [
+        f"Provisioning log ({log}):",
+        "Applying site configuration",
+    ]
+    assert f"See log at {log} for details." in result.stderr
+    assert log.read_text(encoding="utf-8") == "Applying site configuration\n"
+    if fail:
+        assert result.exit_code == 1
+        assert "Installer failed" in result.stderr
+        assert result.stdout == ""
+    else:
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["configuration_only"] is True
+
+
 def test_cli_provision_summary_and_json(manifest, tmp_path, installation):
     cli, _ = _make_env_CLI(hf)
     runner = CliRunner()
@@ -1465,6 +1532,104 @@ def test_site_profile_can_reference_builtin_catalogue(catalogue_package, tmp_pat
     assert not (tmp_path / "app-data" / "provisioning").exists()
 
 
+def test_site_overlay_retains_builtin_and_site_implementation_origins(
+    catalogue_package, tmp_path: Path
+) -> None:
+    from hpcflow.sdk.environments.catalogue import describe_catalogue
+
+    manifest = tmp_path / "selection.yaml"
+    (tmp_path / "local.txt").write_bytes(b"local==1 --hash=sha256:abc\n")
+    write_YAML_file(
+        [
+            {
+                "name": "provision_test_env",
+                "specifiers": {"version": "1"},
+                "setup": "echo local",
+            }
+        ],
+        tmp_path / "local.yaml",
+    )
+    local_uv = {"python": "3.12", "requirements": "local.txt"}
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": "builtin://catalogue.yaml",
+            "environments": {
+                "provision_test_env": {
+                    "specifiers": {"version": "1"},
+                    "prefer": ["uv"],
+                    "setup": ["echo site setup"],
+                    "implementations": {
+                        "import": {"source": "<<var:recipe>>"},
+                    },
+                },
+                "parser_env": {
+                    "specifiers": {"version": "1", "site": "test"},
+                    "prefer": ["uv"],
+                    "implementations": {"uv": local_uv},
+                },
+                "site_tool": {"prefer": ["uv"], "implementations": {"uv": local_uv}},
+            },
+        },
+        manifest,
+    )
+    inherited, site_variant, new_role = provision.plan_environments(
+        hf, manifest, names=["provision_test_env", "parser_env", "site_tool"]
+    )
+    assert inherited.source == "builtin://catalogue.yaml"
+    assert inherited.installation == "shared-python"
+    assert inherited.requirements == b"demo==1 --hash=sha256:abc\n"
+    assert inherited.implementation["setup"] == ["echo site setup"]
+    (overlay,) = provision.plan_environments(
+        hf,
+        manifest,
+        names=["provision_test_env"],
+        method="import",
+        variables={"recipe": "local.yaml"},
+    )
+    assert overlay.source == str(manifest)
+    assert overlay.installation is None
+    assert overlay.implementation["recipe"]["setup"] == "echo local"
+    for plan in (site_variant, new_role):
+        assert plan.source == str(manifest)
+        assert plan.installation is None
+        assert plan.requirements == b"local==1 --hash=sha256:abc\n"
+    assert site_variant.specifiers == {"version": "1", "site": "test"}
+    assert {
+        row["name"]: set(row["methods"]) for row in describe_catalogue(hf, str(manifest))
+    } == {
+        inherited.name: {"uv", "import"},
+        site_variant.name: {"uv"},
+        new_role.name: {"uv"},
+    }
+
+
+def test_site_overlay_replaces_an_inherited_method(
+    catalogue_package, tmp_path: Path
+) -> None:
+    manifest = tmp_path / "selection.yaml"
+    lock = b"site-parser==1 --hash=sha256:abc\n"
+    (tmp_path / "local.txt").write_bytes(lock)
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": "builtin://catalogue.yaml",
+            "environments": {
+                "parser_env": {
+                    "implementations": {
+                        "uv": {"python": "3.12", "requirements": "local.txt"}
+                    }
+                },
+            },
+        },
+        manifest,
+    )
+    (plan,) = provision.plan_environments(hf, manifest)
+    assert plan.specifiers == {"version": "1"}
+    assert plan.requirements == lock
+    assert plan.installation is None
+
+
 def test_builtin_import_reads_packaged_recipe(catalogue_package, tmp_path):
     result = hf.provision_environments(
         names=["site_solver_env"], root=tmp_path / "managed"
@@ -1860,7 +2025,13 @@ def test_editable_cli_accepts_repeated_paths(editable_project, monkeypatch):
         editable_project,
         editable_project,
     )
-    setup = Mock(return_value={"environments": [], "configuration_only": False})
+    setup = Mock(
+        return_value={
+            "profile": "test-site.yaml",
+            "environments": [],
+            "configuration_only": True,
+        }
+    )
     monkeypatch.setattr(hf, "setup_site", setup)
     result = CliRunner().invoke(
         _make_site_setup_CLI(hf),
