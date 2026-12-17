@@ -36,19 +36,21 @@ class NumCores(JSONLike):
     start:
         The minimum number of cores supported.
     stop:
-        The maximum number of cores supported.
+        The maximum number of cores supported, or None for no upper limit.
     step: int
         The step in the number of cores supported. Defaults to 1.
     """
 
     #: The minimum number of cores supported.
     start: int
-    #: The maximum number of cores supported.
-    stop: int
+    #: The maximum number of cores supported, or None for no upper limit.
+    stop: int | None
     #: The step in the number of cores supported. Normally 1.
     step: int = 1
 
     def __contains__(self, x: int) -> bool:
+        if self.stop is None:
+            return x >= self.start and (x - self.start) % self.step == 0
         return x in range(self.start, self.stop + 1, self.step)
 
 
@@ -62,7 +64,7 @@ class ExecutableInstance(JSONLike):
     ----------
     parallel_mode:
         What parallel mode is supported by this executable instance.
-    num_cores: NumCores | int | dict[str, int]
+    num_cores: NumCores | int | dict[str, int | None]
         The number of cores supported by this executable instance.
     command:
         The actual command to use for this executable instance.

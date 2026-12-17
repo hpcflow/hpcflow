@@ -41,7 +41,7 @@ def get_env_py_exe(shell: Literal["bash", "powershell"]) -> str:
 def get_python_executables(
     app: BaseApp, command: str, *, include_repl: bool = True
 ) -> list[Executable]:
-    """Describe the script and interactive entry points for a Python interpreter."""
+    """Describe Python entry points, allowing scripts in any positive core allocation."""
     commands = [("python_script", command + ' "<<script_path>>" <<args>>')]
     if include_repl:
         commands.append(("repl", command))
@@ -50,7 +50,9 @@ def get_python_executables(
             label=label,
             instances=[
                 app.ExecutableInstance(
-                    command=invocation, num_cores=1, parallel_mode=None
+                    command=invocation,
+                    num_cores={"start": 1, "stop": None} if label == "python_script" else 1,
+                    parallel_mode=None,
                 )
             ],
         )

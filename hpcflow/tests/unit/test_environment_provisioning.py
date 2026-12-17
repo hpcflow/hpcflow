@@ -520,6 +520,34 @@ def test_failure_cleans_new_prefix_without_registering(
     assert not list((root / "locks").glob("*.lock"))
 
 
+def test_provisioned_python_script_matches_multicore_submission(
+    manifest: Path, tmp_path: Path, installation: tuple[Mock, Mock]
+) -> None:
+    hf.provision_environments(manifest, root=tmp_path / "managed")
+    task = hf.Task(
+        schema=hf.TaskSchema(
+            objective="multicore_python",
+            actions=[
+                hf.Action(
+                    environments=[hf.ActionEnvironment(environment="provision_test_env")],
+                    commands=[hf.Command(command="<<executable:python_script>>")],
+                ),
+            ],
+        ),
+    )
+    template = hf.WorkflowTemplate(
+        name="multicore_python", tasks=[task], resources={"any": {"num_cores": 8}}
+    )
+    workflow = hf.Workflow.from_template(template, path=tmp_path)
+    workflow.add_submission()
+
+    executables = hf.envs.get(name="provision_test_env").executables
+    script = executables.get("python_script")
+    (serial,) = script.filter_instances(num_cores=1)
+    assert script.filter_instances(num_cores=8) == [serial]
+    assert not executables.get("repl").filter_instances(num_cores=8)
+
+
 def test_unknown_prefix_is_never_removed(manifest, tmp_path, installation):
     plan = provision.plan_environments(hf, manifest, root=tmp_path / "managed")[0]
     assert plan.prefix is not None

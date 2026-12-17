@@ -85,6 +85,8 @@
                   num_cores:
                     start: 1
                     stop: 4
+
+    Set ``stop: null`` for an executable that can run in a job with any core count at or above ``start``. This does not change how the executable is launched.
         
     In this way, we can then also define another ``my_env`` environment with a different version specifier (or any other simple arbitrary key-value pairs).
 

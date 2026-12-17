@@ -1042,8 +1042,11 @@ a base are rejected. The normalized base, setup, native commands and lock hash
 participate in installation identity. Application/SDK version binding and editable
 source options work as for other UV environments.
 
-A managed `python_script` executable is always generated. Additional executable
-labels must be unique and cannot replace it. UV checks validate Python/imports
+A managed `python_script` executable is always generated. It runs one Python
+process even in a multicore job, so Python input and output scripts can share a
+job with a parallel solver. Reapply setup with `--replace` to refresh existing
+managed environment definitions. Additional executable labels must be unique
+and cannot replace `python_script`. UV checks validate Python/imports
 through the selected setup; they do not independently verify additional solver
 or MPI commands. Existing native-only software can still use import recipes,
 without installing an unnecessary Python environment.
