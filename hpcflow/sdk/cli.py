@@ -101,6 +101,7 @@ from hpcflow.sdk.submission.submission import Submission
 from hpcflow.sdk.submission.schedulers.sge import SGEPosix
 
 if TYPE_CHECKING:
+    from rich.status import Status
     from typing import Literal
     from .app import BaseApp
     from .core.environment import Environment
@@ -2336,7 +2337,7 @@ def _provisioning_cli_output(
     as_json: bool,
     show_log: bool,
     status: str,
-) -> Iterator[str | None]:
+) -> Iterator[tuple[str | None, Status | None]]:
     from hpcflow.sdk.environments.provisioners.base import capture_provisioning_output
 
     if dry_run:
@@ -2346,7 +2347,7 @@ def _provisioning_cli_output(
             else contextlib.nullcontext()
         )
         with output:
-            yield None
+            yield None, None
         return
 
     managed = (
@@ -2367,16 +2368,18 @@ def _provisioning_cli_output(
         suffix=".log",
         delete=False,
     ) as log:
-        progress: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
+        progress: contextlib.AbstractContextManager[Status | None] = (
+            contextlib.nullcontext()
+        )
         stderr = sys.stderr
         if show_log:
             click.echo(f"Provisioning log ({log.name}):", err=True)
         elif not as_json:
-            progress = Console(file=stderr).status(status)
-        with progress, capture_provisioning_output(
+            progress = Console(file=stderr).status(Text(status))
+        with progress as active_status, capture_provisioning_output(
             log.file, echo=stderr if show_log else None
         ):
-            yield log.name
+            yield log.name, active_status
 
 
 def _print_provisioning_table(summary: list[dict[str, Any]]) -> None:
@@ -2480,6 +2483,7 @@ def _make_site_setup_CLI(app: BaseApp):
 
         if show_log and dry_run:
             raise click.UsageError("--show-log cannot be used with --dry-run.")
+        heading = f"Setting up {app.name} for site {site}"
         log_path = None
         try:
             with _provisioning_cli_output(
@@ -2488,8 +2492,13 @@ def _make_site_setup_CLI(app: BaseApp):
                 dry_run=dry_run,
                 as_json=as_json,
                 show_log=show_log,
-                status=f"Setting up site {site}...",
-            ) as log_path:
+                status=f"{heading}...",
+            ) as (log_path, status):
+
+                def update_progress(message: str) -> None:
+                    if status is not None:
+                        status.update(Text(message))
+
                 result = app.setup_site(
                     site,
                     editable=editable,
@@ -2502,6 +2511,7 @@ def _make_site_setup_CLI(app: BaseApp):
                     root=root,
                     replace=replace,
                     python_check_timeout=python_check_timeout,
+                    on_progress=update_progress if status is not None else None,
                 )
         except (
             ProvisioningError,
@@ -2789,7 +2799,7 @@ def _make_env_CLI(app: BaseApp):
                 as_json=as_json,
                 show_log=show_log,
                 status="Provisioning environments...",
-            ) as log_path:
+            ) as (log_path, _):
                 result = app.provision_environments(
                     source,
                     editable=editable,
@@ -2939,13 +2949,19 @@ def _make_env_CLI(app: BaseApp):
     @env.command("list")
     @env_method_option
     @click.option("--show-label", is_flag=True, help="Show environment setup labels.")
+    @click.option("--show-site", is_flag=True, help="Show environment site metadata.")
     @click.option(
         "--show-source", is_flag=True, help="Show the source for each environment."
     )
-    def list_envs(show_source: bool, show_label: bool, method: str | None) -> None:
+    def list_envs(
+        show_source: bool, show_label: bool, show_site: bool, method: str | None
+    ) -> None:
         """List available environments."""
         app.print_envs(
-            include_source=show_source, include_label=show_label, method=method
+            include_source=show_source,
+            include_label=show_label,
+            include_site=show_site,
+            method=method,
         )
 
     def select_single_environment(

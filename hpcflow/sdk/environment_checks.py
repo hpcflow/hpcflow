@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from hpcflow.sdk.core.environment import Environment
 
 
-DEFAULT_PYTHON_CHECK_TIMEOUT = 30
+DEFAULT_PYTHON_CHECK_TIMEOUT = 60
 
 
 class PythonEnvironmentCheckError(RuntimeError):

@@ -275,13 +275,15 @@ nodes. Registered executable paths are absolute, so choose this location before 
 Use `--dry-run` to preview the site profile and selected environments without
 changing configuration, installing software, or creating a log. Applying setup
 saves a log under the provisioning root's `logs` directory and reports its path
-even on failure. Use `--show-log` to stream it to stderr instead of showing the
-spinner. Use `--json` for a machine-readable summary on stdout; the log and its
-path go to stderr in that mode.
+even on failure. The spinner and log show each environment's position in the
+plan, name, and provisioning method as setup starts applying it. Use `--show-log`
+to stream the log to stderr instead of showing the spinner. Use `--json` for a
+machine-readable summary on stdout; the log path is reported on stderr.
 
-If Python verification times out, retry with a longer limit, for example
+Python checks default to 60 seconds. If verification times out, retry with a longer
+limit, for example
 `matflow setup manchester-CSF3 --timeout 120 --show-log`. Both `setup` and
-`env provision` accept `--timeout` in seconds (default: 30). The limit applies
+`env provision` accept `--timeout` in seconds. The limit applies
 to each UV or micromamba Python probe, including shell setup and imports, not
 to package installation. Changing it does not change the installation fingerprint.
 
@@ -713,9 +715,9 @@ the suffix-free name, so old and new definitions of the same environment are lis
 together for easier comparison.
 
 Site manifests can set `site` alongside `specifiers`. It is stored as environment
-metadata and shown in the `Site` column, but is not used to select a workflow
-environment. `env list --method uv` filters by the recorded provisioning method;
-`env show`, `env info`, `env shell`, `env repl` and `env remove` also accept
+metadata, not used to select a workflow environment. Run `env list --show-site`
+to include the `Site` column. `env list --method uv` filters by the recorded
+provisioning method; `env show`, `env info`, `env shell`, `env repl` and `env remove` also accept
 `--method` as an alternative to `--label`. Setup labels remain visible in
 `env show` and can be included in `env list` with `--show-label`.
 

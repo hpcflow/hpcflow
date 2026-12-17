@@ -1,5 +1,6 @@
 """Provisioning tests use local manifests; installers and downloads are isolated."""
 
+from contextlib import nullcontext
 import hashlib
 from io import BytesIO, StringIO
 import json
@@ -15,6 +16,7 @@ from zipfile import ZipFile
 
 from click.testing import CliRunner
 import pytest
+from rich.console import Console
 
 from hpcflow.app import app as hf
 from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
@@ -393,11 +395,21 @@ def test_site_metadata_and_provisioning_method_selector(manifest: Path) -> None:
 
     cli, _ = _make_env_CLI(hf)
     runner = CliRunner()
-    listed = runner.invoke(cli, ["list", "--method", "import"], env={"COLUMNS": "160"})
+    list_args = ["list", "--method", "import"]
+    listed = runner.invoke(cli, list_args, env={"COLUMNS": "160"})
     assert listed.exit_code == 0, listed.output
     assert "Label" not in listed.output
     assert "null_env" not in listed.output
-    assert re.search(r"\bsolver\s+version: 1\s+test-cluster\s+import\b", listed.output)
+    assert re.search(r"\bsolver\s+version: 1\s+import\b", listed.output)
+    assert "Site" not in listed.output
+    assert "test-cluster" not in listed.output
+
+    with_site = runner.invoke(cli, [*list_args, "--show-site"], env={"COLUMNS": "160"})
+    assert with_site.exit_code == 0, with_site.output
+    assert "Site" in with_site.output
+    assert re.search(
+        r"\bsolver\s+version: 1\s+import\s+\S+\s+test-cluster\b", with_site.output
+    )
 
     info = runner.invoke(cli, ["info", "site", "--method", "import"])
     assert info.exit_code == 0, info.output
@@ -712,9 +724,10 @@ def test_cli_site_setup_retries_python_verification_with_longer_timeout(
     initial = runner.invoke(cli, args)
     assert initial.exit_code == 0, initial.output
     first = json.loads(initial.stdout)["environments"][0]
+    assert probe.call_args.kwargs["timeout"] == 60
 
-    def slow_probe(*args: object, timeout: float = 30, **kwargs: object) -> None:
-        if timeout < 45:
+    def slow_probe(*args: object, timeout: float, **kwargs: object) -> None:
+        if timeout < 90:
             raise PythonEnvironmentCheckError("Python environment check timed out")
 
     probe.side_effect = slow_probe
@@ -728,6 +741,66 @@ def test_cli_site_setup_retries_python_verification_with_longer_timeout(
     assert resumed["status"] == "reused"
     assert resumed["fingerprint"] == first["fingerprint"]
     assert probe.call_args.kwargs["timeout"] == 120
+
+
+@pytest.mark.parametrize("show_log", [False, True])
+def test_cli_site_setup_progress(
+    manifest: Path,
+    tmp_path: Path,
+    installation: tuple[Mock, Mock],
+    monkeypatch: pytest.MonkeyPatch,
+    show_log: bool,
+) -> None:
+    data = read_YAML_file(manifest)
+    data["environments"]["native_env"] = {
+        "implementations": {"import": {"source": "recipes.yaml"}}
+    }
+    write_YAML_file(data, manifest)
+    recipes = tmp_path / "recipes.yaml"
+    write_YAML_file(
+        [*read_YAML_file(recipes), {"name": "native_env", "setup": "echo native"}],
+        recipes,
+    )
+    profile = tmp_path / "site.yaml"
+    write_YAML_file({"config": {}, "provisioning": {"source": manifest.name}}, profile)
+
+    spinner = Mock()
+    spinner_console = Mock()
+    spinner_console.status.return_value = nullcontext(spinner)
+    monkeypatch.setattr(
+        "hpcflow.sdk.cli.Console",
+        Mock(
+            side_effect=lambda **kw: spinner_console if "file" in kw else Console(**kw)
+        ),
+    )
+    args = ["test-site", "--profile", str(profile), "--root", str(tmp_path)]
+    if show_log:
+        args += ["--show-log", "--json"]
+    result = CliRunner().invoke(_make_site_setup_CLI(hf), args)
+    assert result.exit_code == 0, result.output
+
+    messages = [
+        "[1/2] Provisioning native_env via import...",
+        "[2/2] Provisioning provision_test_env via uv...",
+    ]
+    (log,) = (tmp_path / "logs").glob("provision-*.log")
+    assert [
+        line for line in log.read_text(encoding="utf-8").splitlines() if line in messages
+    ] == messages
+    if show_log:
+        spinner_console.status.assert_not_called()
+        assert [
+            line for line in result.stderr.splitlines() if line in messages
+        ] == messages
+        assert [item["status"] for item in json.loads(result.stdout)["environments"]] == [
+            "imported",
+            "created",
+        ]
+    else:
+        heading = f"Setting up {hf.name} for site test-site"
+        spinner_console.status.assert_called_once()
+        assert str(spinner_console.status.call_args.args[0]) == f"{heading}..."
+        assert [str(call.args[0]) for call in spinner.update.call_args_list] == messages
 
 
 @pytest.mark.parametrize("fail", [False, True])

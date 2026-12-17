@@ -32,6 +32,7 @@ from fsspec.core import url_to_fs  # type: ignore
 from fsspec.implementations.local import LocalFileSystem  # type: ignore
 
 from hpcflow import __version__
+from hpcflow.sdk.environment_checks import DEFAULT_PYTHON_CHECK_TIMEOUT
 from hpcflow.sdk.core.utils import (
     read_YAML_str,
     read_YAML_file,
@@ -4522,7 +4523,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         specifiers: Mapping[str, str] | None = None,
         shell: str | None = None,
         modules: Sequence[str] = (),
-        timeout: float = 30,
+        timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT,
     ) -> PythonEnvironmentCheck:
         """Verify local Python execution through a configured environment.
 
@@ -4546,10 +4547,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         include_source: bool = False,
         *,
         include_label: bool = False,
+        include_site: bool = False,
         method: str | None = None,
     ) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Site", "Method", "Fingerprint"]
+        headers = ["ID", "Name", "Specifiers", "Method", "Fingerprint"]
+        if include_site:
+            headers.append("Site")
         if include_label:
             headers.append("Label")
         if include_source:
@@ -4566,10 +4570,11 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 str(env_idx),
                 name,
                 specifiers or "-",
-                env.site or "-",
                 env.provisioning_method or "-",
                 env.provisioning_fingerprint or "-",
             ]
+            if include_site:
+                cols.append(env.site or "-")
             if include_label:
                 cols.append(env.setup_label or "-")
             if include_source:
@@ -4582,6 +4587,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         *,
         include_source: bool = False,
         include_label: bool = False,
+        include_site: bool = False,
         method: str | None = None,
     ) -> None:
         """
@@ -4589,7 +4595,10 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         """
         Console().print(
             self._get_envs_table(
-                include_source=include_source, include_label=include_label, method=method
+                include_source=include_source,
+                include_label=include_label,
+                include_site=include_site,
+                method=method,
             )
         )
 

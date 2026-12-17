@@ -381,7 +381,8 @@ def test_shell_cli_reports_missing_verified_python(
     launch.assert_not_called()
 
 
-def test_python_check_cli_json_and_options(monkeypatch):
+@pytest.mark.parametrize("timeout", [None, 5])
+def test_python_check_cli_json_and_options(monkeypatch, timeout):
     checker = Mock(return_value=SimpleNamespace())
     from hpcflow.sdk.environment_checks import PythonEnvironmentCheck
 
@@ -412,8 +413,7 @@ def test_python_check_cli_json_and_options(monkeypatch):
             "bash",
             "--import",
             "numpy",
-            "--timeout",
-            "5",
+            *(["--timeout", str(timeout)] if timeout is not None else []),
             "--json",
         ],
     )
@@ -424,7 +424,7 @@ def test_python_check_cli_json_and_options(monkeypatch):
         specifiers={"version": "3.13"},
         shell="bash",
         modules=("numpy",),
-        timeout=5,
+        timeout=60 if timeout is None else timeout,
     )
 
 

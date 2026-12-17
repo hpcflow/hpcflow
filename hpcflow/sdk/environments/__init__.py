@@ -34,6 +34,7 @@ from hpcflow.sdk.environment_checks import (
     validate_python_check_timeout,
 )
 from .provisioners import EnvironmentProvisioner, InstallResult, ProvisioningError
+from .provisioners.base import log_provisioning_output
 from .provisioners.uv import UVProvisioner, exclusive_lock
 from .provisioners.micromamba import MicromambaProvisioner
 from .provisioners.registry import create_implementation, implementation_class
@@ -1103,6 +1104,7 @@ def setup_site(
     editable: Sequence[str | Path] = (),
     wheels: Sequence[str | Path] = (),
     python_check_timeout: float | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Import site configuration and apply its optional plan plus catalogue Python suite."""
     if python_check_timeout is not None:
@@ -1223,17 +1225,23 @@ def setup_site(
             sources.append(previous)
     app.config.set("environment_sources", [str(path) for path in sources], quiet=True)
     app.config.save()
-    result["environments"] = [
-        apply_plan(
-            app,
-            plan,
-            uv_executable=uv_executable,
-            micromamba_executable=micromamba_executable,
-            replace=replace,
-            variables=variables,
+    environments = []
+    for index, plan in enumerate(plans, start=1):
+        message = f"[{index}/{len(plans)}] Provisioning {plan.name} via {plan.method}..."
+        log_provisioning_output(message)
+        if on_progress is not None:
+            on_progress(message)
+        environments.append(
+            apply_plan(
+                app,
+                plan,
+                uv_executable=uv_executable,
+                micromamba_executable=micromamba_executable,
+                replace=replace,
+                variables=variables,
+            )
         )
-        for plan in plans
-    ]
+    result["environments"] = environments
     return result
 
 
