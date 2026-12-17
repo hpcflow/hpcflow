@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 class ImportProvisioner(EnvironmentProvisioner):
     method = "import"
-    file_name = "configured_envs.yaml"
     settings = EnvironmentProvisioner.settings | {"source", "recipe"}
 
     def prepare(self, source: str, variables: Mapping[str, str]) -> None:

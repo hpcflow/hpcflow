@@ -430,9 +430,6 @@ def provisioning_info(
         "registered_environments": str(
             app.config.config_directory / "provisioned_envs.yaml"
         ),
-        "imported_environments": str(
-            app.config.config_directory / "configured_envs.yaml"
-        ),
         "docker_images": "Stored by the selected Docker daemon",
         "note": "Paths describe this host/root; saved registrations may use other roots. No provisioning directories or tools were created.",
     }

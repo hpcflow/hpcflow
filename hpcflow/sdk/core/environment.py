@@ -283,9 +283,14 @@ class Environment(JSONLike):
     def __lt__(self, other):
         if not isinstance(other, self.__class__):
             return NotImplemented
-        return (self.name, sorted(self.specifiers.items())) < (
-            other.name,
-            sorted(other.specifiers.items()),
+        return self._sort_key() < other._sort_key()
+
+    def _sort_key(self) -> tuple[str, list[tuple[str, Any]], str]:
+        # group equivalent spellings (e.g. `damask` and `damask_env`) together:
+        return (
+            self._app.canonical_environment_name(self.name),
+            sorted(self.specifiers.items()),
+            self.name,
         )
 
     def __repr__(self):
@@ -294,11 +299,19 @@ class Environment(JSONLike):
     @property
     def provisioning_fingerprint(self) -> str | None:
         """The fingerprint of the provisioned installation, if any."""
+        return self._installation_value("fingerprint")
+
+    @property
+    def provisioning_method(self) -> str | None:
+        """The method (e.g. `uv` or `import`) used to provision this environment, if any."""
+        return self._installation_value("method")
+
+    def _installation_value(self, key: str) -> str | None:
         installation = (self.provisioning or {}).get("installation")
         if isinstance(installation, dict):
-            fingerprint = installation.get("fingerprint")
-            if isinstance(fingerprint, str):
-                return fingerprint
+            value = installation.get(key)
+            if isinstance(value, str):
+                return value
         return None
 
     def _validate(self):

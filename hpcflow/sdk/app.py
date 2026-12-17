@@ -4527,29 +4527,27 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
 
     def _get_envs_table(self, include_source: bool = True) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Label", "Fingerprint"]
+        headers = ["ID", "Name", "Specifiers", "Label", "Method", "Fingerprint"]
         if include_source:
             headers.append("Source")
         tab = Table(*headers, box=box.SIMPLE)
         for env_idx, env in enumerate(sorted(self.envs)):
+            name = self.canonical_environment_name(env.name)
+            if name != env.name:
+                name = f"{name} ({env.name})"
+            method = env.provisioning_method or "-"
             for row_idx, (key, val) in enumerate((env.specifiers or {"": None}).items()):
-                spec_col = f"{key}: {val}" if key != "" else "-"
-                lab_col = (env.setup_label or "-") if row_idx == 0 else ""
-                fp_col = (env.provisioning_fingerprint or "-") if row_idx == 0 else ""
+                first = row_idx == 0
                 cols = [
                     str(env_idx),
-                    env.name if row_idx == 0 else "",
-                    spec_col,
-                    lab_col,
-                    fp_col,
+                    name if first else "",
+                    f"{key}: {val}" if key != "" else "-",
+                    (env.setup_label or "-") if first else "",
+                    method if first else "",
+                    (env.provisioning_fingerprint or "-") if first else "",
                 ]
                 if include_source:
-                    source = (
-                        "<provisioned>"
-                        if env.provisioning is not None
-                        else str(env.source_file)
-                    )
-                    cols.append(source if row_idx == 0 else "")
+                    cols.append(str(env.source_file) if first else "")
                 tab.add_row(*cols)
         return tab
 

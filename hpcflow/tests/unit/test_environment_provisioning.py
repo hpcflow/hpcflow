@@ -343,9 +343,13 @@ def test_env_list_show_and_info_display_provisioned_environment(
 
     listed = runner.invoke(cli, ["list"])
     assert listed.exit_code == 0, listed.output
-    assert re.search(rf"{record['fingerprint']}\s+<provisioned>", listed.output)
-    assert source.name not in listed.output
+    assert "<provisioned>" not in listed.output
     assert "<builtin>" in listed.output
+    table = hf._get_envs_table()
+    columns = {str(col.header): list(col.cells) for col in table.columns}
+    row = columns["Fingerprint"].index(record["fingerprint"])
+    assert columns["Method"][row] == "uv"
+    assert columns["Source"][row] == str(source)
 
     shown = runner.invoke(cli, ["show", *selection])
     assert shown.exit_code == 0, shown.output
@@ -484,6 +488,50 @@ def test_import_backend_registers_recipe_without_installer(
     hf.provision_environments(manifest, method="import")
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
     bootstrap.assert_not_called()
+
+
+def test_import_registers_in_provisioned_file_and_moves_legacy_import(manifest):
+    config_dir = hf.config.config_directory
+    hf.provision_environments(manifest, method="import")
+    env = hf.envs.get(name="provision_test_env", site="test")
+    assert env.source_file == config_dir / "provisioned_envs.yaml"
+
+    # simulate a registration made by an earlier version, which used configured_envs:
+    hf._remove_envs_from_files([env])
+    hf._load_template_components("environments")
+    hf.save_env(env, file_name="configured_envs.yaml")
+    hf._load_template_components("environments")
+
+    assert hf.provision_environments(manifest, method="import")[0]["status"] == "reused"
+    moved = hf.envs.get_all(name="provision_test_env", site="test")
+    assert [item.source_file for item in moved] == [config_dir / "provisioned_envs.yaml"]
+    assert read_YAML_file(config_dir / "configured_envs.yaml") == []
+
+
+def test_env_list_groups_equivalent_names_and_shows_stored_spelling(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    monkeypatch.setenv("COLUMNS", "240")
+    for name, specifiers in (
+        ("solver_env", {}),
+        ("other", {}),
+        ("solver", {"site": "test"}),
+    ):
+        hf.save_env(hf.Environment(name=name, specifiers=specifiers))
+    hf._load_template_components("environments")
+    cli, _ = _make_env_CLI(hf)
+
+    listed = CliRunner().invoke(cli, ["list"])
+    assert listed.exit_code == 0, listed.output
+    rows = [line.split() for line in listed.output.splitlines()]
+    rows = [row for row in rows if len(row) > 3 and row[0].isdigit()]
+    solver_rows = [" ".join(row[1:4]) for row in rows if row[1] == "solver"]
+    assert solver_rows == ["solver (solver_env) -", "solver site: test"]
+    ids = [int(row[0]) for row in rows if row[1] == "solver"]
+    assert ids[1] == ids[0] + 1
+    shown = CliRunner().invoke(cli, ["show", str(ids[0])])
+    assert "solver_env" in shown.output
 
 
 def test_import_recipe_change_after_planning_is_rejected(

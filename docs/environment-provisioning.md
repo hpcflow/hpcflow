@@ -684,14 +684,25 @@ several roles. `ROOT/envs/uv-FINGERPRINT` is independent of any one role name.
 `env show` includes it as a `fingerprint` row; both show `-` for environments that were
 not provisioned.
 
-Provisioned definitions are saved in a generated registration file, normally
-`provisioned_envs.yaml` in the application configuration directory. It tells the
-application how to select and use each environment and stores its provisioning
-metadata, including the installation fingerprint. It is not the catalogue or the
-installation itself. `env list` shows `<provisioned>` instead of the file path;
-`env show` and `env info source_file` still show the path for troubleshooting.
+Provisioned definitions, including those registered by the `import` method, are saved
+in a generated registration file, normally `provisioned_envs.yaml` in the application
+configuration directory. Hand-written definitions (for example from `env add`) stay in
+`configured_envs.yaml`. The registration file tells the application how to select and
+use each environment and stores its provisioning metadata, including the installation
+fingerprint. It is not the catalogue or the installation itself. `env list` shows the
+registration file in the `Source` column and the provisioning method (such as `uv`,
+`micromamba` or `import`) in the `Method` column, which shows `-` for environments
+that were not provisioned. Rerunning setup for an unchanged import
+registered by an earlier version moves it from `configured_envs.yaml` into
+`provisioned_envs.yaml`.
 To change a definition, update the provisioning inputs and rerun
 `env provision --replace` rather than editing the generated file.
+
+`env list` shows names without the application's environment-name suffix (such as
+`_env`), because lookups treat both spellings as the same environment. If the stored
+name uses the suffix, it follows in parentheses, for example `damask (damask_env)`.
+Rows are sorted by this suffix-free name, so old and new definitions of the same
+environment are listed together for easier comparison.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation
