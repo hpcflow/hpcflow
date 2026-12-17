@@ -718,6 +718,16 @@ class ContainerKeyError(KeyError):
         super().__init__()
 
 
+class ParameterInitialisationError(Exception):
+    """
+    A parameter value could not be made from its input data.
+    """
+
+    def __init__(self, PV_cls: type, method: str | None, err: Exception) -> None:
+        name = f"{PV_cls.__name__}.{method}" if method else PV_cls.__name__
+        super().__init__(f"{name} failed with {type(err).__name__}: {err}")
+
+
 class MayNeedObjectError(Exception):
     """
     An object is needed but not present.
