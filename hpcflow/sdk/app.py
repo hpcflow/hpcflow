@@ -4098,18 +4098,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         specifiers: Mapping[str, Any] | None = None,
         label: str | None = None,
+        method: str | None = None,
     ) -> list[_Environment]:
         """
         Retrieve Environment objects using either a local ID (index within the app `envs`
-        list, sorted by name and then specifiers), a name, or a label (and potentially,
-        specifiers).
+        list, sorted by name and then specifiers), a name, a label, or a provisioning
+        method (and potentially, specifiers).
 
-        An ID list or a label can select multiple environments.
+        An ID list, label, or provisioning method can select multiple environments.
         """
         specifiers = specifiers or {}
-        if sum(arg is not None for arg in (id, name, label)) != 1:
+        if sum(arg is not None for arg in (id, name, label, method)) != 1:
             raise ValueError(
-                "Specify either `id`, `label` or `name` (and optionally, `specifiers`)."
+                "Specify one of `id`, `label`, `name` or `method` "
+                "(and optionally, `specifiers`)."
             )
         if id is not None and specifiers:
             raise ValueError(
@@ -4130,6 +4132,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 raise
             except ValueError:
                 raise EnvironmentNotFound(self, name=name, specifiers=specifiers)
+        if method is not None:
+            return [
+                env
+                for env in self.envs
+                if env.provisioning_method == method
+                and all(
+                    key in env.specifiers and env.specifiers[key] == value
+                    for key, value in specifiers.items()
+                )
+            ]
         return [
             env
             for env in self.envs
@@ -4177,13 +4189,17 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: Mapping[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ):
         """
-        Remove an environment identified by its name and specifiers, or remove all
-        environments with a particular setup label and specifiers.
+        Remove an environment identified by its name and specifiers, or remove
+        environments matching a setup label or provisioning method.
 
         """
-        envs = self._get_envs(id=id, name=name, label=label, specifiers=specifiers)
+        envs = self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        )
         updated = self._remove_envs_from_files(envs)
         num_envs = len(envs)
         print(
@@ -4525,13 +4541,23 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             timeout=timeout,
         )
 
-    def _get_envs_table(self, include_source: bool = False) -> Table:
+    def _get_envs_table(
+        self,
+        include_source: bool = False,
+        *,
+        include_label: bool = False,
+        method: str | None = None,
+    ) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Label", "Method", "Fingerprint"]
+        headers = ["ID", "Name", "Specifiers", "Site", "Method", "Fingerprint"]
+        if include_label:
+            headers.append("Label")
         if include_source:
             headers.append("Source")
         tab = Table(*headers, box=box.SIMPLE)
         for env_idx, env in enumerate(sorted(self.envs)):
+            if method is not None and env.provisioning_method != method:
+                continue
             name = self.canonical_environment_name(env.name)
             if name != env.name:
                 name = f"{name} ({env.name})"
@@ -4540,20 +4566,32 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 str(env_idx),
                 name,
                 specifiers or "-",
-                env.setup_label or "-",
+                env.site or "-",
                 env.provisioning_method or "-",
                 env.provisioning_fingerprint or "-",
             ]
+            if include_label:
+                cols.append(env.setup_label or "-")
             if include_source:
                 cols.append(str(env.source_file))
             tab.add_row(*cols)
         return tab
 
-    def print_envs(self, *, include_source: bool = False) -> None:
+    def print_envs(
+        self,
+        *,
+        include_source: bool = False,
+        include_label: bool = False,
+        method: str | None = None,
+    ) -> None:
         """
         Print a table of available app environments.
         """
-        Console().print(self._get_envs_table(include_source=include_source))
+        Console().print(
+            self._get_envs_table(
+                include_source=include_source, include_label=include_label, method=method
+            )
+        )
 
     def show_env(
         self,
@@ -4561,18 +4599,23 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: dict[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ):
         """
         Print one or more environment definitions.
         """
         panels = []
-        for env in self._get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        ):
             execs = env.executables
             tab = Table(show_header=False, box=None)
             tab.add_column()
             tab.add_column()
             tab.add_row("name", Pretty(env.name))
             tab.add_row("specifiers", Pretty(env.specifiers))
+            tab.add_row("site", env.site or "-")
             tab.add_row("label", Pretty(env.setup_label))
             tab.add_row("fingerprint", env.provisioning_fingerprint or "-")
             tab.add_row("source", str(env.source_file))
@@ -4616,12 +4659,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: dict[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ) -> tuple[Any]:
         """
         Retrieve the value of a particular attribute for one or more environments.
         """
         out = []
-        for env in self._get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        ):
             out.append(getattr(env, attribute))
         return tuple(out)
 

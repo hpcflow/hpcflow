@@ -125,7 +125,7 @@ def _environment_names(app: BaseApp, values: Mapping[str, Any]) -> dict[str, Any
 
 def _site_selection(raw: Any, name: str) -> dict[str, Any]:
     selection = mapping(raw, "Site selection")
-    if selection.keys() - {"specifiers", "prefer", "setup", "implementations"}:
+    if selection.keys() - {"specifiers", "prefer", "setup", "implementations", "site"}:
         raise ValueError(f"Unknown site selection settings for {name}.")
     return selection
 
@@ -274,7 +274,7 @@ def select_definitions(
         definition.pop("installation", None)
         definition["implementations"] = implementations
         definition.update(
-            {key: selection[key] for key in ("prefer", "setup") if key in selection}
+            {key: selection[key] for key in ("prefer", "setup", "site") if key in selection}
         )
         predicate = include_catalogue if from_catalogue else include
         if predicate is not None and not predicate(name, definition):

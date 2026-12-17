@@ -76,12 +76,14 @@ class ProvisionPlan:
     selection_source: str = ""
     with_method_specifier: bool = False
     python_check_timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT
+    site: str | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "method": self.method,
             "specifiers": self.specifiers,
+            **({"site": self.site} if self.site is not None else {}),
             "fingerprint": self.fingerprint,
             "prefix": str(self.prefix) if self.prefix else None,
             "installation": self.installation,
@@ -258,12 +260,15 @@ def plan_environments(
     for name, definition, implementation_origins, selection_source in definitions:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
             raise ProvisioningError(f"Invalid environment name: {name!r}")
-        if set(definition) - {"specifiers", "prefer", "implementations", "setup"}:
+        if set(definition) - {"specifiers", "prefer", "implementations", "setup", "site"}:
             raise ProvisioningError(f"Unknown environment settings for {name}.")
         specifiers = _mapping(definition.get("specifiers", {}), "specifiers")
         if any(not isinstance(value, str) for value in specifiers.values()):
             raise ProvisioningError("Specifier values must be strings.")
         choices = _mapping(definition.get("implementations"), "implementations")
+        site = definition.get("site")
+        if site is not None and (not isinstance(site, str) or not site.strip()):
+            raise ProvisioningError("Environment site must be a non-empty string.")
         preferences = (
             [method]
             if method
@@ -391,6 +396,7 @@ def plan_environments(
                 selection_source=selection_source,
                 with_method_specifier=add_method,
                 python_check_timeout=python_check_timeout,
+                site=site,
             )
         )
     if editable_sources and not any(plan.editable_sources for plan in plans):
@@ -813,6 +819,8 @@ def apply_plan(
     if isinstance(provider, MicromambaProvisioner):
         provider.micromamba_executable = micromamba_executable
     environment = provider.get_environment(plan.prefix)
+    if plan.site is not None:
+        environment.site = plan.site
     if plan.with_method_specifier:
         environment.specifiers = {**environment.specifiers, "method": plan.method}
     existing_matches = [

@@ -229,9 +229,12 @@ class Environment(JSONLike):
         secrets: Sequence[str] | None = None,
         _hash_value: str | None = None,
         provisioning: Mapping[str, Any] | None = None,
+        site: str | None = None,
     ):
         #: The name of the environment.
         self.name = name
+        #: Cluster associated with this definition, not an environment selector.
+        self.site = site
         #: Documentation for the environment.
         self.doc = doc
         #: Dictionary of attributes that may be used to supply additional key/value pairs

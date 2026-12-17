@@ -400,7 +400,8 @@ environments:
     # Optional commands run for installation, verification and workflow execution.
     # setup: ["module load ..."]
   damask_env:
-    specifiers: {version: "3.1.0", site: cambridge-CSD3, build: ib}
+    site: cambridge-CSD3
+    specifiers: {version: "3.1.0", build: ib}
     prefer: [import]
     implementations:
       import:
@@ -710,6 +711,13 @@ name uses the suffix, it follows in parentheses, for example `damask (damask_env
 Each environment has one row with comma-separated specifiers. Rows are sorted by
 the suffix-free name, so old and new definitions of the same environment are listed
 together for easier comparison.
+
+Site manifests can set `site` alongside `specifiers`. It is stored as environment
+metadata and shown in the `Site` column, but is not used to select a workflow
+environment. `env list --method uv` filters by the recorded provisioning method;
+`env show`, `env info`, `env shell`, `env repl` and `env remove` also accept
+`--method` as an alternative to `--label`. Setup labels remain visible in
+`env show` and can be included in `env list` with `--show-label`.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation

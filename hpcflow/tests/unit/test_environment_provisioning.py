@@ -365,6 +365,45 @@ def test_env_list_show_and_info_display_provisioned_environment(
     assert info.output.strip() == str(source)
 
 
+def test_site_metadata_and_provisioning_method_selector(manifest: Path) -> None:
+    recipe = manifest.with_name("recipes.yaml")
+    write_YAML_file(
+        [{"name": "solver", "specifiers": {"version": "1"}, "setup": "echo solver"}],
+        recipe,
+    )
+    selection = manifest.with_name("selection.yaml")
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "catalogue": manifest.name,
+            "environments": {
+                "solver": {
+                    "site": "test-cluster",
+                    "specifiers": {"version": "1"},
+                    "implementations": {"import": {"source": recipe.name}},
+                }
+            },
+        },
+        selection,
+    )
+    hf.provision_environments(selection, method="import")
+    environment = hf.envs.get(name="solver", version="1")
+    assert environment.specifiers == {"version": "1"}
+    assert environment.site == "test-cluster"
+
+    cli, _ = _make_env_CLI(hf)
+    runner = CliRunner()
+    listed = runner.invoke(cli, ["list", "--method", "import"], env={"COLUMNS": "160"})
+    assert listed.exit_code == 0, listed.output
+    assert "Label" not in listed.output
+    assert "null_env" not in listed.output
+    assert re.search(r"\bsolver\s+version: 1\s+test-cluster\s+import\b", listed.output)
+
+    info = runner.invoke(cli, ["info", "site", "--method", "import"])
+    assert info.exit_code == 0, info.output
+    assert info.output.strip() == "test-cluster"
+
+
 def test_env_remove_all_confirms_and_clears_only_local_definitions(
     manifest, tmp_path, tmp_path_factory, installation
 ):

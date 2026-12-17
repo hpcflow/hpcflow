@@ -2934,19 +2934,26 @@ def _make_env_CLI(app: BaseApp):
                 "to remove."
             )
 
+    env_method_option = click.option("--method", help="Select by provisioning method.")
+
     @env.command("list")
+    @env_method_option
+    @click.option("--show-label", is_flag=True, help="Show environment setup labels.")
     @click.option(
         "--show-source", is_flag=True, help="Show the source for each environment."
     )
-    def list_envs(show_source: bool) -> None:
+    def list_envs(show_source: bool, show_label: bool, method: str | None) -> None:
         """List available environments."""
-        app.print_envs(include_source=show_source)
+        app.print_envs(
+            include_source=show_source, include_label=show_label, method=method
+        )
 
     def select_single_environment(
         id: int | None,
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ) -> Environment:
         from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 
@@ -2956,26 +2963,30 @@ def _make_env_CLI(app: BaseApp):
         if name is not None and {"name", "access_attribute_value"} & specs.keys():
             raise click.BadParameter("Choose the environment name with --name.")
         try:
-            environments = app._get_envs(id=id, name=name, label=label, specifiers=specs)
+            environments = app._get_envs(
+                id=id, name=name, label=label, specifiers=specs, method=method
+            )
         except ObjectListMultipleMatchError as exc:
             raise click.ClickException(
                 f"{exc} Select an environment with --specifier or its ID from `env list`."
             ) from exc
         except ValueError as exc:
             raise click.ClickException(str(exc)) from exc
+        selector = f"method {method!r}" if method is not None else f"label {label!r}"
         if not environments:
             raise click.ClickException(
-                f"No environment matches label {label!r} and specifiers {specs!r}. "
+                f"No environment matches {selector} and specifiers {specs!r}. "
                 "Use `env list` to see available environments."
             )
         if len(environments) > 1:
             raise click.ClickException(
-                f"Label {label!r} matches more than one environment. "
+                f"The selected {selector} matches more than one environment. "
                 "Select an environment by ID or name."
             )
         return environments[0]
 
     @env.command("repl")
+    @env_method_option
     @click.argument("id", type=int, required=False)
     @click.option("-n", "--name", help="Name of a registered environment.")
     @click.option("-l", "--label", help="Setup label of a registered environment.")
@@ -2993,14 +3004,15 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ) -> None:
         """Open the interactive interpreter for a single environment.
 
-        Use an ID from `env list`, --name, or --label.
+        Use an ID from `env list`, --name, --label, or --method.
         """
         from hpcflow.sdk.utils.envs import run_environment_repl
 
-        environment = select_single_environment(id, name, label, specifier)
+        environment = select_single_environment(id, name, label, specifier, method)
         try:
             code = run_environment_repl(app, environment)
         except (OSError, ValueError) as exc:
@@ -3010,6 +3022,7 @@ def _make_env_CLI(app: BaseApp):
         ctx.exit(128 - code if code < 0 else code)
 
     @env.command("shell")
+    @env_method_option
     @click.argument("id", type=int, required=False)
     @click.option("-n", "--name", help="Name of a registered environment.")
     @click.option("-l", "--label", help="Setup label of a registered environment.")
@@ -3027,11 +3040,12 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ) -> None:
         """Open an interactive shell with the environment's setup applied."""
         from hpcflow.sdk.utils.envs import run_environment_shell
 
-        environment = select_single_environment(id, name, label, specifier)
+        environment = select_single_environment(id, name, label, specifier, method)
         try:
             code = run_environment_shell(app, environment)
         except (OSError, ValueError) as exc:
@@ -3041,6 +3055,7 @@ def _make_env_CLI(app: BaseApp):
         ctx.exit(128 - code if code < 0 else code)
 
     @env.command("show")
+    @env_method_option
     @click.argument("id", required=False)
     @click.option("-n", "--name")
     @click.option("-l", "--label")
@@ -3050,16 +3065,19 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ):
         """Show an environment definition."""
         app.show_env(
             id=__parse_multi_int_arg(id) if id else None,
             name=name,
             label=label,
+            method=method,
             specifiers={k: v for (k, v) in specifier},
         )
 
     @env.command("info")
+    @env_method_option
     @click.argument("attribute")
     @click.argument("id", required=False)
     @click.option("-n", "--name")
@@ -3071,6 +3089,7 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ):
         """Retrieve the value of an environment attribute. If multiple environments match,
         then the attribute values will appear on newlines."""
@@ -3078,6 +3097,7 @@ def _make_env_CLI(app: BaseApp):
             id=__parse_multi_int_arg(id) if id else None,
             name=name,
             label=label,
+            method=method,
             specifiers={k: v for (k, v) in specifier},
             attribute=attribute,
         )
@@ -3163,6 +3183,7 @@ def _make_env_CLI(app: BaseApp):
         )
 
     @env.command("remove")
+    @env_method_option
     @click.argument("id", required=False)
     @click.option("-n", "--name")
     @click.option("-l", "--label")
@@ -3179,12 +3200,14 @@ def _make_env_CLI(app: BaseApp):
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
         all_envs: bool,
+        method: str | None,
     ):
         """Remove environment definitions without uninstalling software."""
         if all_envs:
-            if id is not None or name is not None or label is not None or specifier:
+            if any(value is not None for value in (id, name, label, method)) or specifier:
                 raise click.UsageError(
-                    "--all cannot be combined with ID, --name, --label, or --specifier."
+                    "--all cannot be combined with ID, --name, --label, --method, "
+                    "or --specifier."
                 )
 
             def confirm(sources: list[Path]) -> None:
@@ -3206,6 +3229,7 @@ def _make_env_CLI(app: BaseApp):
             name=name,
             specifiers={k: v for (k, v) in specifier},
             label=label,
+            method=method,
         )
 
     @env.group("setup")
