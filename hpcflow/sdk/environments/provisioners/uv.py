@@ -505,6 +505,7 @@ class UVProvisioner(EnvironmentProvisioner):
             name=plan.name,
             environment=environment,
             modules=plan.implementation.get("check_imports", []),
+            timeout=plan.python_check_timeout,
             require_application=plan.implementation.get("verify_application", True),
         )
         return InstallResult("installed-current", True, verification, [])
@@ -581,6 +582,7 @@ class UVProvisioner(EnvironmentProvisioner):
                     name=plan.name,
                     environment=environment,
                     modules=plan.implementation.get("check_imports", []),
+                    timeout=plan.python_check_timeout,
                     expected_editable_sources={
                         source.package: str(source.path)
                         for source in plan.editable_sources
@@ -630,6 +632,7 @@ class UVProvisioner(EnvironmentProvisioner):
                 name=plan.name,
                 environment=environment,
                 modules=plan.implementation.get("check_imports", []),
+                timeout=plan.python_check_timeout,
                 expected_editable_sources={
                     source.package: str(source.path) for source in plan.editable_sources
                 },

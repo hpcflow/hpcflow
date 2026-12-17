@@ -618,6 +618,7 @@ class MicromambaProvisioner(UVProvisioner):
             name=plan.name,
             environment=environment,
             modules=plan.implementation.get("check_imports", []),
+            timeout=plan.python_check_timeout,
             expected_editable_sources={
                 source.package: str(source.path) for source in plan.editable_sources
             },

@@ -29,6 +29,10 @@ from packaging.version import InvalidVersion, Version
 
 from hpcflow.sdk.core.utils import read_YAML_file, read_YAML_str
 from hpcflow.sdk.core.errors import MissingVariableSubstitutionError
+from hpcflow.sdk.environment_checks import (
+    DEFAULT_PYTHON_CHECK_TIMEOUT,
+    validate_python_check_timeout,
+)
 from .provisioners import EnvironmentProvisioner, InstallResult, ProvisioningError
 from .provisioners.uv import UVProvisioner, exclusive_lock
 from .provisioners.micromamba import MicromambaProvisioner
@@ -71,6 +75,7 @@ class ProvisionPlan:
     shared_by: tuple[str, ...] = ()
     selection_source: str = ""
     with_method_specifier: bool = False
+    python_check_timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -180,6 +185,7 @@ def plan_environments(
     python_only: bool = False,
     use_current: bool = False,
     include_catalogue_python: bool = False,
+    python_check_timeout: float | None = None,
 ) -> list[ProvisionPlan]:
     """Resolve inputs and preferences without downloading tools or running commands.
 
@@ -192,7 +198,12 @@ def plan_environments(
     specifiers without changing catalogue selection or installation identity.
     ``include_catalogue_python`` adds the catalogue's Python-only environments to
     the site selections and groups compatible Python installations.
+    ``python_check_timeout`` sets the per-probe time limit in seconds without
+    changing the installation identity.
     """
+    if python_check_timeout is None:
+        python_check_timeout = DEFAULT_PYTHON_CHECK_TIMEOUT
+    validate_python_check_timeout(python_check_timeout)
     source = str(app.resolve_import_path(source, remote=remote))
     if use_current and (editable or wheels):
         raise ProvisioningError(
@@ -379,6 +390,7 @@ def plan_environments(
                 identity,
                 selection_source=selection_source,
                 with_method_specifier=add_method,
+                python_check_timeout=python_check_timeout,
             )
         )
     if editable_sources and not any(plan.editable_sources for plan in plans):
@@ -1082,8 +1094,11 @@ def setup_site(
     root: str | Path | None = None,
     editable: Sequence[str | Path] = (),
     wheels: Sequence[str | Path] = (),
+    python_check_timeout: float | None = None,
 ) -> dict[str, Any]:
     """Import site configuration and apply its optional plan plus catalogue Python suite."""
+    if python_check_timeout is not None:
+        validate_python_check_timeout(python_check_timeout)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", site):
         raise ProvisioningError("Invalid site name.")
     configured_site_profiles_dir = app.config.get("site_profiles_dir", default=None)
@@ -1176,6 +1191,7 @@ def setup_site(
             editable=editable,
             wheels=wheels,
             include_catalogue_python=True,
+            python_check_timeout=python_check_timeout,
         )
     if not plans and (editable or wheels):
         raise ProvisioningError(

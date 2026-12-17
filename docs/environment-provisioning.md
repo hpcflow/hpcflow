@@ -279,6 +279,12 @@ even on failure. Use `--show-log` to stream it to stderr instead of showing the
 spinner. Use `--json` for a machine-readable summary on stdout; the log and its
 path go to stderr in that mode.
 
+If Python verification times out, retry with a longer limit, for example
+`matflow setup manchester-CSF3 --timeout 120 --show-log`. Both `setup` and
+`env provision` accept `--timeout` in seconds (default: 30). The limit applies
+to each UV or micromamba Python probe, including shell setup and imports, not
+to package installation. Changing it does not change the installation fingerprint.
+
 **MatFlow now has a development catalogue with UV locks and pinned DAMASK Docker
 images.** Its Python locks target MatFlow 0.6.0a11, HPCFlow 0.5.0 and Python 3.12/3.13;
 managed installations use CPython 3.13.18 (3.12.12 for the legacy DAMASK parsers).

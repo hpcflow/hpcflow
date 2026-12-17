@@ -30,6 +30,7 @@ from hpcflow.sdk.core import utils
 from hpcflow.sdk.core.enums import EARStatus
 from hpcflow.sdk.core.execute import Executor
 from hpcflow.sdk.demo.cli import get_demo_software_CLI, get_demo_workflow_CLI
+from hpcflow.sdk.environment_checks import DEFAULT_PYTHON_CHECK_TIMEOUT
 from hpcflow.sdk.cli_common import (
     format_option,
     path_option,
@@ -2315,6 +2316,17 @@ def _editable_options(function):
     )(function)
 
 
+_python_check_timeout_option = click.option(
+    "--timeout",
+    "python_check_timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    help=(
+        "Seconds allowed for each UV or micromamba Python verification probe "
+        f"(default: {DEFAULT_PYTHON_CHECK_TIMEOUT:g})."
+    ),
+)
+
+
 @contextlib.contextmanager
 def _provisioning_cli_output(
     app: BaseApp,
@@ -2402,6 +2414,7 @@ def _print_provisioning_table(summary: list[dict[str, Any]]) -> None:
 def _make_site_setup_CLI(app: BaseApp):
     @click.command("setup")
     @_editable_options
+    @_python_check_timeout_option
     @click.argument("site")
     @click.option(
         "--profile",
@@ -2460,6 +2473,7 @@ def _make_site_setup_CLI(app: BaseApp):
         replace,
         editable,
         wheels,
+        python_check_timeout: float | None,
     ):
         """Configure a site and provision its selected environments and Python suite."""
         from hpcflow.sdk.environments import ProvisioningError
@@ -2487,6 +2501,7 @@ def _make_site_setup_CLI(app: BaseApp):
                     micromamba_executable=micromamba_executable,
                     root=root,
                     replace=replace,
+                    python_check_timeout=python_check_timeout,
                 )
         except (
             ProvisioningError,
@@ -2543,6 +2558,7 @@ def _make_env_CLI(app: BaseApp):
 
     @env.command("provision")
     @_editable_options
+    @_python_check_timeout_option
     @click.argument("environment_names", nargs=-1)
     @click.option(
         "--source",
@@ -2653,6 +2669,7 @@ def _make_env_CLI(app: BaseApp):
         replace,
         editable,
         wheels,
+        python_check_timeout: float | None,
     ) -> None:
         """Provision named environments using the built-in catalogue by default.
 
@@ -2696,6 +2713,7 @@ def _make_env_CLI(app: BaseApp):
             or editable
             or wheels
             or use_current
+            or python_check_timeout is not None
         ):
             raise click.UsageError(
                 "--show and --info cannot be combined with provisioning options."
@@ -2714,6 +2732,7 @@ def _make_env_CLI(app: BaseApp):
                 or method
                 or with_method_specifier
                 or show_log
+                or python_check_timeout is not None
             ):
                 raise click.UsageError(
                     "Choose environment names, --all or --all-python; use --show to "
@@ -2788,6 +2807,7 @@ def _make_env_CLI(app: BaseApp):
                     replace=replace,
                     python_only=all_python,
                     use_current=use_current,
+                    python_check_timeout=python_check_timeout,
                 )
         except (
             ProvisioningError,
@@ -3248,7 +3268,7 @@ def _make_env_CLI(app: BaseApp):
     @click.option(
         "--timeout",
         type=click.FloatRange(min=0, min_open=True),
-        default=30,
+        default=DEFAULT_PYTHON_CHECK_TIMEOUT,
         show_default=True,
     )
     @click.option(

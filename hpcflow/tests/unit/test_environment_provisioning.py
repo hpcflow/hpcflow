@@ -20,6 +20,7 @@ from hpcflow.app import app as hf
 from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
 from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
+from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
@@ -645,8 +646,45 @@ def test_cli_site_setup_plan(manifest: Path, tmp_path: Path) -> None:
     invalid = runner.invoke(cli, [*args, "--show-log"])
     assert invalid.exit_code == 2, invalid.output
     assert "--show-log cannot be used with --dry-run" in invalid.stderr
+
+    invalid_timeout = runner.invoke(cli, [*args, "--timeout", "nan"])
+    assert invalid_timeout.exit_code != 0, invalid_timeout.output
+    assert "positive finite number" in invalid_timeout.stderr
     assert not root.exists()
     assert hf.config.config_file_contents == before
+
+
+def test_cli_site_setup_retries_python_verification_with_longer_timeout(
+    manifest: Path, tmp_path: Path, installation: tuple[Mock, Mock]
+) -> None:
+    profile = tmp_path / "site.yaml"
+    write_YAML_file(
+        {"config": {}, "provisioning": {"source": manifest.name, "prefer": ["uv"]}},
+        profile,
+    )
+    root = tmp_path / "managed"
+    cli, runner = _make_site_setup_CLI(hf), CliRunner()
+    args = ["test-site", "--profile", str(profile), "--root", str(root), "--json"]
+    _, probe = installation
+    initial = runner.invoke(cli, args)
+    assert initial.exit_code == 0, initial.output
+    first = json.loads(initial.stdout)["environments"][0]
+
+    def slow_probe(*args: object, timeout: float = 30, **kwargs: object) -> None:
+        if timeout < 45:
+            raise PythonEnvironmentCheckError("Python environment check timed out")
+
+    probe.side_effect = slow_probe
+    failed = runner.invoke(cli, args)
+    assert failed.exit_code == 1, failed.output
+    assert "Python environment check timed out" in failed.stderr
+
+    retried = runner.invoke(cli, [*args, "--timeout", "120"])
+    assert retried.exit_code == 0, retried.output
+    resumed = json.loads(retried.stdout)["environments"][0]
+    assert resumed["status"] == "reused"
+    assert resumed["fingerprint"] == first["fingerprint"]
+    assert probe.call_args.kwargs["timeout"] == 120
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -1197,11 +1235,29 @@ def test_micromamba_creates_reuses_and_checks_application(
     )
     assert "micromamba activate" in "\n".join(saved.setup or ())
     assert first[0]["resolution"]["installation"]["method"] == "micromamba"
-    again = hf.provision_environments(source, method="micromamba", root=root)
+    retried = CliRunner().invoke(
+        _make_env_CLI(hf)[0],
+        [
+            "provision",
+            "conda_python",
+            "--source",
+            str(source),
+            "--method",
+            "micromamba",
+            "--root",
+            str(root),
+            "--timeout",
+            "120",
+            "--json",
+        ],
+    )
+    assert retried.exit_code == 0, retried.output
+    again = json.loads(retried.stdout)
     assert again[0]["status"] == "reused"
     assert len([command for command in commands if "create" in command]) == 1
     assert bootstrap.call_count == 2
     assert probe.call_count == 2
+    assert probe.call_args.kwargs["timeout"] == 120
 
 
 def test_micromamba_cli_accepts_tool_override(micromamba_manifest):

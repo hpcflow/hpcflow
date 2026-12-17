@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from hpcflow.sdk.core.environment import Environment
 
 
+DEFAULT_PYTHON_CHECK_TIMEOUT = 30
+
+
 class PythonEnvironmentCheckError(RuntimeError):
     """A configured environment could not execute the Python import probe."""
 
@@ -40,6 +43,11 @@ class PythonEnvironmentCheck:
     application_path: str | None
     hpcflow_version: str | None
     imports: tuple[str, ...]
+
+
+def validate_python_check_timeout(timeout: float) -> None:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("The check timeout must be a positive finite number.")
 
 
 def _quote(value: str, shell: str) -> str:
@@ -90,7 +98,7 @@ def check_python_environment(
     specifiers: Mapping[str, str] | None = None,
     shell: str | None = None,
     modules: Sequence[str] = (),
-    timeout: float = 30,
+    timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT,
     environment: Environment | None = None,
     require_application: bool = True,
     expected_editable_sources: Mapping[str, str] | None = None,
@@ -107,8 +115,7 @@ def check_python_environment(
     that requested development packages are editable installations from those roots,
     including their imported module locations and submitting application versions.
     """
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("The check timeout must be a positive finite number.")
+    validate_python_check_timeout(timeout)
     for module in modules:
         if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module):
             raise ValueError(f"Invalid Python module name: {module!r}")
