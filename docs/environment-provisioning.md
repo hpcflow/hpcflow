@@ -696,9 +696,9 @@ configuration directory. Hand-written definitions (for example from `env add`) s
 `configured_envs.yaml`. The registration file tells the application how to select and
 use each environment and stores its provisioning metadata, including the installation
 fingerprint. It is not the catalogue or the installation itself. `env list` shows the
-registration file in the `Source` column and the provisioning method (such as `uv`,
-`micromamba` or `import`) in the `Method` column, which shows `-` for environments
-that were not provisioned. Rerunning setup for an unchanged import
+provisioning method (such as `uv`, `micromamba` or `import`) in the `Method` column,
+which shows `-` for environments that were not provisioned. Run `env list --show-source`
+to include the `Source` column. Rerunning setup for an unchanged import
 registered by an earlier version moves it from `configured_envs.yaml` into
 `provisioned_envs.yaml`.
 To change a definition, update the provisioning inputs and rerun
@@ -707,8 +707,9 @@ To change a definition, update the provisioning inputs and rerun
 `env list` shows names without the application's environment-name suffix (such as
 `_env`), because lookups treat both spellings as the same environment. If the stored
 name uses the suffix, it follows in parentheses, for example `damask (damask_env)`.
-Rows are sorted by this suffix-free name, so old and new definitions of the same
-environment are listed together for easier comparison.
+Each environment has one row with comma-separated specifiers. Rows are sorted by
+the suffix-free name, so old and new definitions of the same environment are listed
+together for easier comparison.
 
 Repeating a plan reuses its installation, verifies each requested binding and avoids
 duplicate definitions. Changed definitions require `--replace`; the old installation

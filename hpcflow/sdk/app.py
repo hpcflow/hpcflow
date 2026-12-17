@@ -4525,7 +4525,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             timeout=timeout,
         )
 
-    def _get_envs_table(self, include_source: bool = True) -> Table:
+    def _get_envs_table(self, include_source: bool = False) -> Table:
         """Generate a Rich table that shows details of all environments."""
         headers = ["ID", "Name", "Specifiers", "Label", "Method", "Fingerprint"]
         if include_source:
@@ -4535,27 +4535,25 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             name = self.canonical_environment_name(env.name)
             if name != env.name:
                 name = f"{name} ({env.name})"
-            method = env.provisioning_method or "-"
-            for row_idx, (key, val) in enumerate((env.specifiers or {"": None}).items()):
-                first = row_idx == 0
-                cols = [
-                    str(env_idx),
-                    name if first else "",
-                    f"{key}: {val}" if key != "" else "-",
-                    (env.setup_label or "-") if first else "",
-                    method if first else "",
-                    (env.provisioning_fingerprint or "-") if first else "",
-                ]
-                if include_source:
-                    cols.append(str(env.source_file) if first else "")
-                tab.add_row(*cols)
+            specifiers = ", ".join(f"{key}: {val}" for key, val in env.specifiers.items())
+            cols = [
+                str(env_idx),
+                name,
+                specifiers or "-",
+                env.setup_label or "-",
+                env.provisioning_method or "-",
+                env.provisioning_fingerprint or "-",
+            ]
+            if include_source:
+                cols.append(str(env.source_file))
+            tab.add_row(*cols)
         return tab
 
-    def print_envs(self) -> None:
+    def print_envs(self, *, include_source: bool = False) -> None:
         """
         Print a table of available app environments.
         """
-        Console().print(self._get_envs_table(include_source=True))
+        Console().print(self._get_envs_table(include_source=include_source))
 
     def show_env(
         self,

@@ -2935,9 +2935,12 @@ def _make_env_CLI(app: BaseApp):
             )
 
     @env.command("list")
-    def list_envs():
+    @click.option(
+        "--show-source", is_flag=True, help="Show the source for each environment."
+    )
+    def list_envs(show_source: bool) -> None:
         """List available environments."""
-        app.print_envs()
+        app.print_envs(include_source=show_source)
 
     def select_single_environment(
         id: int | None,

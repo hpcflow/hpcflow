@@ -337,20 +337,22 @@ def test_env_list_show_and_info_display_provisioned_environment(
 ):
     record = hf.provision_environments(manifest, root=tmp_path / "managed")[0]
     source = hf.config.config_directory / "provisioned_envs.yaml"
-    monkeypatch.setenv("COLUMNS", "240")
+    monkeypatch.setenv("COLUMNS", "320")
     cli, _ = _make_env_CLI(hf)
     runner = CliRunner()
     selection = ["--name", record["name"], "--specifier", "site", "test"]
 
     listed = runner.invoke(cli, ["list"])
     assert listed.exit_code == 0, listed.output
-    assert "<provisioned>" not in listed.output
-    assert "<builtin>" in listed.output
-    table = hf._get_envs_table()
-    columns = {str(col.header): list(col.cells) for col in table.columns}
-    row = columns["Fingerprint"].index(record["fingerprint"])
-    assert columns["Method"][row] == "uv"
-    assert columns["Source"][row] == str(source)
+    assert re.search(rf"uv\s+{record['fingerprint']}", listed.output)
+    assert "Source" not in listed.output
+    assert source.name not in listed.output
+
+    with_source = runner.invoke(cli, ["list", "--show-source"])
+    assert with_source.exit_code == 0, with_source.output
+    assert "Source" in with_source.output
+    assert str(source) in with_source.output
+    assert "<builtin>" in with_source.output
 
     shown = runner.invoke(cli, ["show", *selection])
     assert shown.exit_code == 0, shown.output
@@ -517,7 +519,7 @@ def test_env_list_groups_equivalent_names_and_shows_stored_spelling(
     for name, specifiers in (
         ("solver_env", {}),
         ("other", {}),
-        ("solver", {"site": "test"}),
+        ("solver", {"site": "test", "version": "3.0.2"}),
     ):
         hf.save_env(hf.Environment(name=name, specifiers=specifiers))
     hf._load_template_components("environments")
@@ -527,8 +529,10 @@ def test_env_list_groups_equivalent_names_and_shows_stored_spelling(
     assert listed.exit_code == 0, listed.output
     rows = [line.split() for line in listed.output.splitlines()]
     rows = [row for row in rows if len(row) > 3 and row[0].isdigit()]
-    solver_rows = [" ".join(row[1:4]) for row in rows if row[1] == "solver"]
-    assert solver_rows == ["solver (solver_env) -", "solver site: test"]
+    solver_rows = [row for row in rows if row[1] == "solver"]
+    assert len(solver_rows) == 2
+    assert solver_rows[0][1:4] == ["solver", "(solver_env)", "-"]
+    assert " ".join(solver_rows[1][2:6]) == "site: test, version: 3.0.2"
     ids = [int(row[0]) for row in rows if row[1] == "solver"]
     assert ids[1] == ids[0] + 1
     shown = CliRunner().invoke(cli, ["show", str(ids[0])])
