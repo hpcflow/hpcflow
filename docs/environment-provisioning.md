@@ -544,17 +544,23 @@ implementations:
   import:
     source: installed-environments.yaml
     check_commands:
-      - [/site/bin/check-solver, "3.1.0"]
+      - argv: [DAMASK_grid, "--help"]
+        validator: damask-version
 ```
 
-Here `check-solver` is an illustrative site-provided serial probe that returns
-nonzero if the expected version is unavailable. Each command is an argument list,
-not a shell expression. HPCFlow runs each command after the environment's setup
-in the configured Bash or PowerShell, with a 120-second deadline per command
-including setup. A nonzero exit or timeout prevents registration. Dry runs do
-not execute checks. Specify only commands known to be safe on the current host:
-HPCFlow does not infer executable flags, launch an allocation, parse version
-output, or verify MPI or scientific execution.
+`argv` is an argument vector, not a shell expression. The application registers
+the named validator; MatFlow's `damask-version` validator parses stdout with
+`damask-parse`, compares the reported DAMASK version with the selected
+environment's `version` specifier, and records PETSc and MPI versions when
+present. The same check form works with imported and micromamba installations.
+Docker and Apptainer definitions can instead set `verify_validator` alongside
+their existing `verify_args`.
+
+HPCFlow runs checks after environment setup in the configured Bash or PowerShell,
+with a 120-second deadline including setup. A nonzero exit, timeout, missing
+version, or mismatch prevents successful verification. Dry runs do not execute
+checks. These probes run on the current machine, not through an allocation, and
+do not establish MPI or scientific-execution readiness.
 
 ### Staleness and cleanup
 

@@ -194,7 +194,7 @@ def check_python_environment(
         launcher = directory / ("check" + shell_interface.JS_EXT)
         launcher.write_text(contents, encoding="utf-8")
         try:
-            returncode, stderr = run_environment_probe(
+            returncode, _, stderr = run_environment_probe(
                 shell_interface.get_command_file_launch_command(str(launcher)),
                 directory,
                 process_environment,

@@ -11,7 +11,12 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING, Any, Mapping
 
-from .base import EnvironmentProvisioner, InstallResult, log_provisioning_output
+from .base import (
+    EnvironmentProvisioner,
+    InstallResult,
+    log_provisioning_output,
+    validate_check_output,
+)
 from .container_sources import (
     pin_docker_archive,
     verify_local_file,
@@ -35,6 +40,7 @@ class DockerProvisioner(EnvironmentProvisioner):
         "executable",
         "args",
         "verify_args",
+        "verify_validator",
         "entrypoint",
         "run_args",
         "environment",
@@ -85,6 +91,13 @@ class DockerProvisioner(EnvironmentProvisioner):
         if not definition.get("verify_args"):
             raise ValueError(
                 "Docker verify_args must declare a nonempty entrypoint readiness check."
+            )
+        if "verify_validator" in definition and (
+            not isinstance(definition["verify_validator"], str)
+            or definition["verify_validator"] not in self.app.env_check_validators
+        ):
+            raise ValueError(
+                "Docker verify_validator must name an application-registered validator."
             )
         environment = definition.get("environment", {})
         if not isinstance(environment, dict) or any(
@@ -325,8 +338,9 @@ class DockerProvisioner(EnvironmentProvisioner):
             *definition.get("args", []),
             *definition["verify_args"],
         ]
-        log_provisioning_output(_call(command).stdout)
-        return status, {
+        readiness = _call(command)
+        log_provisioning_output(readiness.stdout)
+        report = {
             "kind": "docker",
             "image": image,
             "image_id": details["Id"],
@@ -340,6 +354,16 @@ class DockerProvisioner(EnvironmentProvisioner):
                 else {}
             ),
         }
+        validator_name = definition.get("verify_validator")
+        if validator_name:
+            report["version_check"] = validate_check_output(
+                self.app,
+                command,
+                validator_name,
+                readiness.stdout,
+                self.specifiers,
+            )
+        return status, report
 
     def get_readiness_run_arguments(self) -> list[str]:
         """Return container arguments for host-side readiness checks."""

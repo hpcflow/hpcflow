@@ -17,15 +17,161 @@ import threading
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence, cast
 
 from hpcflow.sdk.submission.shells import get_shell
-from hpcflow.sdk.utils.envs import environment_shell_script
+from hpcflow.sdk.utils.envs import environment_shell_script, run_environment_probe
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from typing import IO
 
     from hpcflow.sdk.app import BaseApp
     from hpcflow.sdk.core.environment import Environment
     from .. import ProvisionPlan
+
+
+def validate_check_commands(
+    app: BaseApp, commands: Any
+) -> list[list[str] | dict[str, Any]]:
+    """Validate argument-vector and named-validator environment checks."""
+    if not isinstance(commands, list):
+        raise ValueError("check_commands must be a list.")
+    normalized: list[list[str] | dict[str, Any]] = []
+    for command in commands:
+        if isinstance(command, list):
+            if not command or any(
+                not isinstance(arg, str) or not arg.strip() or "\0" in arg
+                for arg in command
+            ):
+                raise ValueError(
+                    "check_commands entries must be nonempty argument lists."
+                )
+            normalized.append(command)
+            continue
+        if (
+            not isinstance(command, dict)
+            or set(command) != {"argv", "validator"}
+            or not isinstance(command["argv"], list)
+            or not command["argv"]
+            or any(
+                not isinstance(arg, str) or not arg.strip() or "\0" in arg
+                for arg in command["argv"]
+            )
+            or not isinstance(command["validator"], str)
+            or command["validator"] not in app.env_check_validators
+        ):
+            raise ValueError(
+                "check_commands must contain nonempty argument lists or validated "
+                "argv entries with a registered validator."
+            )
+        normalized.append(command)
+    return normalized
+
+
+def run_validated_check_command(
+    app: BaseApp,
+    environment: Environment,
+    command: Mapping[str, Any],
+    timeout: float,
+) -> dict[str, Any]:
+    """Run a declared command and validate its captured stdout with the app callback."""
+    return _run_check_command(
+        app, environment, command["argv"], timeout, command["validator"]
+    )
+
+
+def run_check_command(
+    app: BaseApp,
+    environment: Environment,
+    argv: list[str],
+    timeout: float,
+) -> dict[str, Any]:
+    """Run a declared command and require only a successful exit status."""
+    return _run_check_command(app, environment, argv, timeout, None)
+
+
+def _run_check_command(
+    app: BaseApp,
+    environment: Environment,
+    argv: list[str],
+    timeout: float,
+    validator_name: str | None,
+) -> dict[str, Any]:
+    shell_name = app.config.default_shell
+    if shell_name not in {"bash", "powershell"}:
+        raise ProvisioningError("Command checks support Bash or PowerShell.")
+    shell_settings = app.config.shells.get(shell_name)
+    settings = shell_settings["defaults"] if shell_settings is not None else {}
+    interface = get_shell(shell_name, **settings)
+    if shell_name == "bash":
+        invocation = shlex.join(argv)
+    else:
+        invocation = "& " + " ".join(
+            "'" + argument.replace("'", "''") + "'" for argument in argv
+        )
+    process_environment = os.environ.copy()
+    for key in environment.secrets:
+        process_environment[key] = str(app.get_secret(key))
+    with tempfile.TemporaryDirectory(prefix="hpcflow-check-") as temporary:
+        launcher = Path(temporary) / ("check" + interface.JS_EXT)
+        launcher.write_text(
+            environment_shell_script(
+                shell_name, environment.setup or (), invocation
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        try:
+            returncode, stdout, stderr = run_environment_probe(
+                interface.get_command_file_launch_command(str(launcher)),
+                temporary,
+                process_environment,
+                timeout,
+                capture_stdout=validator_name is not None,
+            )
+        except subprocess.TimeoutExpired:
+            raise ProvisioningError(
+                f"Check command {argv!r} timed out after {timeout:g} seconds."
+            ) from None
+        except OSError as error:
+            raise ProvisioningError(
+                f"Could not start check command {argv!r}: {error}"
+            ) from error
+    if returncode:
+        for key in environment.secrets:
+            if value := process_environment[key]:
+                stderr = stderr.replace(value, "[redacted]")
+        raise ProvisioningError(
+            f"Check command {argv!r} failed (exit code {returncode})."
+            + (f"\n{stderr}" if stderr else "")
+        )
+    if validator_name is None:
+        return {"command": argv, "status": "passed"}
+    return validate_check_output(
+        app, argv, validator_name, stdout, environment.specifiers
+    )
+
+
+def validate_check_output(
+    app: BaseApp,
+    argv: list[str],
+    validator_name: str,
+    stdout: str,
+    specifiers: Mapping[str, str],
+) -> dict[str, Any]:
+    """Validate successful command output with an application-registered checker."""
+    validator: Callable[[str, Mapping[str, str]], Mapping[str, Any]] = (
+        app.env_check_validators[validator_name]
+    )
+    try:
+        result = validator(stdout, specifiers)
+    except Exception as error:
+        raise ProvisioningError(
+            f"Check command {argv!r} failed validation ({validator_name}): {error}"
+        ) from error
+    return {
+        "command": argv,
+        "validator": validator_name,
+        "result": dict(result),
+    }
 
 
 _provisioning_log: ContextVar[IO[str] | None] = ContextVar(

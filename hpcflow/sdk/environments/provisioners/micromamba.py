@@ -23,10 +23,15 @@ from .base import (
     ProvisioningError,
     log_provisioning_output,
     run_command,
+    run_validated_check_command,
+    validate_check_commands,
 )
 from .uv import UVProvisioner, exclusive_lock, validate_requirements_lock
 from .. import applications
-from hpcflow.sdk.environment_checks import check_python_environment
+from hpcflow.sdk.environment_checks import (
+    DEFAULT_PYTHON_CHECK_TIMEOUT,
+    check_python_environment,
+)
 from hpcflow.sdk.utils.files import remove_tree
 
 if TYPE_CHECKING:
@@ -385,19 +390,29 @@ class MicromambaProvisioner(UVProvisioner):
             raise ValueError("Invalid check import; use a list of Python module names.")
         if not isinstance(self.verify_application, bool):
             raise ValueError("verify_application must be a boolean.")
-        commands = self.definition.get("check_commands", [])
-        if not isinstance(commands, list) or any(
-            not isinstance(command, list)
-            or not command
-            or any(not isinstance(arg, str) or not arg for arg in command)
-            for command in commands
-        ):
-            raise ValueError("check_commands must be a list of nonempty argument lists.")
+        validate_check_commands(
+            self.app, self.definition.get("check_commands", [])
+        )
         return contents
 
-    def _check_commands(self, environment: Environment, root: Path) -> None:
-        for command in self.definition.get("check_commands", []):
-            run_command(self.app, command, environment.setup or (), root)
+    def _check_commands(
+        self, environment: Environment, root: Path
+    ) -> list[dict[str, Any]]:
+        commands = validate_check_commands(
+            self.app, self.definition.get("check_commands", [])
+        )
+        results = []
+        for command in commands:
+            if isinstance(command, dict):
+                results.append(
+                    run_validated_check_command(
+                        self.app, environment, command, DEFAULT_PYTHON_CHECK_TIMEOUT
+                    )
+                )
+            else:
+                run_command(self.app, command, environment.setup or (), root)
+                results.append({"command": command, "status": "passed"})
+        return results
 
     def check(self, environment: Environment) -> dict[str, Any]:
         result = super().check(environment) if self.python_environment else {}
@@ -406,8 +421,17 @@ class MicromambaProvisioner(UVProvisioner):
         if self.definition.get("check_commands"):
             if not isinstance(prefix, str) or not prefix:
                 raise ProvisioningError("Missing prefix for micromamba command checks.")
-            self._check_commands(environment, Path(prefix).parent.parent)
-            result["commands"] = self.definition["check_commands"]
+            command_checks = self._check_commands(
+                environment, Path(prefix).parent.parent
+            )
+            result["commands"] = (
+                command_checks
+                if any(
+                    isinstance(command, dict)
+                    for command in self.definition.get("check_commands", [])
+                )
+                else self.definition["check_commands"]
+            )
         return result
 
     def installation_prefix(self, root: Path, fingerprint: str) -> Path:
@@ -573,7 +597,12 @@ class MicromambaProvisioner(UVProvisioner):
                     self._check_dependencies(plan, None, managed)
                 self.finish_prefix(prefix, environment, managed)
                 verification = self._verify(plan, environment)
-                self._check_commands(environment, managed)
+                command_checks = self._check_commands(environment, managed)
+                if command_checks and isinstance(verification, dict) and any(
+                    isinstance(command, dict)
+                    for command in self.definition.get("check_commands", [])
+                ):
+                    verification["commands"] = command_checks
                 marker.write_text(
                     json.dumps(
                         {
@@ -605,7 +634,12 @@ class MicromambaProvisioner(UVProvisioner):
                 self._install_editables(plan, None, managed)
                 self._check_dependencies(plan, None, managed)
             verification = self._verify(plan, environment)
-            self._check_commands(environment, managed)
+            command_checks = self._check_commands(environment, managed)
+            if command_checks and isinstance(verification, dict) and any(
+                isinstance(command, dict)
+                for command in self.definition.get("check_commands", [])
+            ):
+                verification["commands"] = command_checks
         return InstallResult(
             "reused" if reuse else "created", True, verification, records
         )

@@ -224,7 +224,7 @@ def _probe(
         )
         timeout = DEFAULT_PYTHON_CHECK_TIMEOUT
         try:
-            returncode, stderr = run_environment_probe(
+            returncode, _, stderr = run_environment_probe(
                 shell.get_command_file_launch_command(str(launcher)),
                 jobscript.workflow.path,
                 {**os.environ, **secrets},

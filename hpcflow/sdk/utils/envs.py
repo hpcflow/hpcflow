@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import os
+from contextlib import ExitStack
 from pathlib import Path
 import shlex
 import subprocess
@@ -82,18 +83,29 @@ def environment_shell_script(shell: str, setup: Sequence[str], command: str) -> 
 
 
 def run_environment_probe(
-    command: list[str], directory: str | Path, environment: dict[str, str], timeout: float
-) -> tuple[int, str]:
-    """Run an environment probe with a deadline and capture its stderr."""
-    # A file, rather than a pipe, lets us finish even if a descendant retains stderr.
-    with tempfile.TemporaryFile() as stderr, subprocess.Popen(
-        command,
-        cwd=directory,
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=stderr,
-    ) as process:
+    command: list[str],
+    directory: str | Path,
+    environment: dict[str, str],
+    timeout: float,
+    *,
+    capture_stdout: bool = False,
+) -> tuple[int, str, str]:
+    """Run an environment probe with a deadline and capture its output."""
+    with ExitStack() as stack:
+        stderr = stack.enter_context(tempfile.TemporaryFile())
+        stdout_file = (
+            stack.enter_context(tempfile.TemporaryFile()) if capture_stdout else None
+        )
+        process = stack.enter_context(
+            subprocess.Popen(
+                command,
+                cwd=directory,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout_file if stdout_file is not None else subprocess.DEVNULL,
+                stderr=stderr,
+            )
+        )
         try:
             returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -109,8 +121,16 @@ def run_environment_probe(
                     pass
             process.wait()
             raise
-        stderr.seek(0)
-        return returncode, stderr.read().decode("utf-8", errors="replace")
+        stderr.seek(max(0, stderr.tell() - 2000))
+        stderr_text = stderr.read().decode("utf-8", errors="replace")
+        stdout_text = ""
+        if stdout_file is not None:
+            stdout_file.seek(0, os.SEEK_END)
+            if stdout_file.tell() > 1_000_000:
+                raise ValueError("Environment check command stdout exceeded 1 MB.")
+            stdout_file.seek(0)
+            stdout_text = stdout_file.read().decode("utf-8", errors="replace")
+        return returncode, stdout_text, stderr_text
 
 
 def environment_shell_setup(shell: str, setup: Sequence[str]) -> str:

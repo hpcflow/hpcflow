@@ -18,6 +18,7 @@ from .base import (
     InstallResult,
     ProvisioningError,
     log_provisioning_output,
+    validate_check_output,
 )
 from .container_sources import (
     pin_local_file,
@@ -50,6 +51,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
         "command",
         "args",
         "verify_args",
+        "verify_validator",
         "run_args",
         "environment",
         "workdir",
@@ -97,6 +99,13 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                 raise ValueError(f"Container {key} must be a list of strings.")
         if not definition.get("verify_args"):
             raise ValueError("Container verify_args must declare a readiness check.")
+        if "verify_validator" in definition and (
+            not isinstance(definition["verify_validator"], str)
+            or definition["verify_validator"] not in self.app.env_check_validators
+        ):
+            raise ValueError(
+                "Container verify_validator must name an application-registered validator."
+            )
         for key in ("cleanenv", "mount_workdir"):
             if key in definition and not isinstance(definition[key], bool):
                 raise ValueError(f"Container {key} must be a boolean.")
@@ -292,13 +301,13 @@ class ApptainerProvisioner(EnvironmentProvisioner):
         )
         with tempfile.TemporaryDirectory(prefix="hpcflow-container-work-") as temporary:
             workdir = Path(temporary)
-            self._run(
+            output = self._run(
                 self.get_command(prefix / "image.sif", workdir)
                 + " "
                 + shlex.join(self.definition["verify_args"]),
                 workdir,
             )
-        return {
+        report = {
             "kind": self.method,
             "engine_version": version,
             "image": self.definition.get("image"),
@@ -306,8 +315,19 @@ class ApptainerProvisioner(EnvironmentProvisioner):
             "platform": self.definition["platform"],
             "sif_sha256": self._sha256(prefix / "image.sif"),
             "verify_args": self.definition["verify_args"],
+            "verify_validator": self.definition.get("verify_validator"),
             "returncode": 0,
         }
+        validator_name = self.definition.get("verify_validator")
+        if validator_name:
+            report["version_check"] = validate_check_output(
+                self.app,
+                self.definition["verify_args"],
+                validator_name,
+                output,
+                self.specifiers,
+            )
+        return report
 
     def install(
         self,

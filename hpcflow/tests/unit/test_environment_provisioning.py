@@ -1,6 +1,7 @@
 """Provisioning tests use local manifests; installers and downloads are isolated."""
 
 from contextlib import nullcontext
+from collections.abc import Mapping
 import hashlib
 from io import BytesIO, StringIO
 import json
@@ -1236,6 +1237,41 @@ def test_import_checks_native_command_at_provisioning_and_preflight(
     marker.unlink()
     with pytest.raises(
         environment_checks.EnvironmentCheckError, match="solver version missing"
+    ):
+        environment_checks.check_environment(hf, saved)
+
+
+def test_import_validates_captured_command_output(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = read_YAML_file(manifest)
+    definition = data["environments"]["provision_test_env"]["implementations"]["import"]
+    definition["check_commands"] = [
+        {
+            "argv": [sys.executable, "-c", "print('Version: 3.1.0')"],
+            "validator": "test-version",
+        }
+    ]
+    write_YAML_file(data, manifest)
+
+    def validate(output: str, specifiers: Mapping[str, str]) -> dict[str, str]:
+        assert specifiers == {"site": "test"}
+        if "Version: 3.1.0" not in output:
+            raise ValueError("expected version 3.1.0")
+        return {"version": "3.1.0"}
+
+    monkeypatch.setattr(hf, "env_check_validators", {"test-version": validate})
+    (result,) = hf.provision_environments(manifest, method="import")
+    (report,) = result["resolution"]["verification"]["commands"]
+    assert report["validator"] == "test-version"
+    assert report["result"] == {"version": "3.1.0"}
+
+    saved = hf.envs.get(name="provision_test_env", site="test")
+    assert saved.provisioning is not None
+    definition = saved.provisioning["installation"]["definition"]
+    definition["check_commands"][0]["argv"][-1] = "print('Version: 3.0.0')"
+    with pytest.raises(
+        environment_checks.EnvironmentCheckError, match="expected version 3.1.0"
     ):
         environment_checks.check_environment(hf, saved)
 

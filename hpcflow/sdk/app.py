@@ -525,6 +525,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
     env_implementation_classes:
         Application-scoped implementation class registrations. Catalogue ``type``
         selectors refer to these names; registrations can extend or override defaults.
+    env_check_validators:
+        Application-scoped validators for structured provisioning check commands.
     environment_name_suffix:
         Optional legacy suffix ignored when matching environment names.
     data_manifest_dir:
@@ -596,6 +598,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         env_implementation_classes: (
             Mapping[str, type[EnvironmentProvisioner]] | None
         ) = None,
+        env_check_validators: (
+            Mapping[
+                str,
+                Callable[[str, Mapping[str, str]], Mapping[str, Any]],
+            ]
+            | None
+        ) = None,
         environment_name_suffix: str | None = None,
         site_profiles_dir: str | None = None,
     ):
@@ -624,6 +633,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         #: Package-relative directory containing built-in environment recipes and locks.
         self.env_implementations_dir = env_implementations_dir
         self.env_implementation_classes = dict(env_implementation_classes or {})
+        self.env_check_validators = dict(env_check_validators or {})
         self.environment_name_suffix = environment_name_suffix
         #: Arguments for pytest.
         self.pytest_args = pytest_args
