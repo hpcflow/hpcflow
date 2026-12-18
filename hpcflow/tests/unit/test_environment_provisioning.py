@@ -557,6 +557,20 @@ def test_provisioned_python_script_matches_multicore_submission(
     assert not executables.get("repl").filter_instances(num_cores=8)
 
 
+def _write_test_distribution(
+    directory: Path, name: str, direct_url: str | None = None
+) -> None:
+    info = directory / f"{name.replace('-', '_')}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    if direct_url is not None:
+        (info / "direct_url.json").write_text(direct_url, encoding="utf-8", newline="\n")
+
+
 @pytest.mark.parametrize(
     ("shell_name", "shell_executable", "store"),
     [
@@ -567,21 +581,54 @@ def test_provisioned_python_script_matches_multicore_submission(
     else [("bash", "bash", "zarr"), ("bash", "bash", "json")],
 )
 def test_jobscript_records_runtime_python_inventory(
-    tmp_path: Path, shell_name: str, shell_executable: str, store: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shell_name: str,
+    shell_executable: str,
+    store: str,
 ) -> None:
     executable = shutil.which(shell_executable)
     if executable is None:
         pytest.skip(f"{shell_executable} is not installed")
     powershell = shell_name == "powershell"
     specifiers = {"version": "3.1.0"}
+    url = "https://user:synthetic-secret@example.invalid/package.git?token=not-a-token"
+    for directory, commit in (("base", "a" * 40), ("changed", "b" * 40)):
+        _write_test_distribution(
+            tmp_path / directory,
+            "test-vcs-package",
+            json.dumps(
+                {
+                    "url": url,
+                    "vcs_info": {
+                        "vcs": "git",
+                        "requested_revision": "main",
+                        "commit_id": commit,
+                    },
+                }
+            ),
+        )
+        monkeypatch.setenv(
+            f"HPCFLOW_TEST_INVENTORY_{directory.upper()}", str(tmp_path / directory)
+        )
+
+    def with_packages(directory: str) -> str:
+        variable = f"HPCFLOW_TEST_INVENTORY_{directory.upper()}"
+        return (
+            f"$env:PYTHONPATH = $env:{variable}"
+            if powershell
+            else f'export PYTHONPATH="${variable}"'
+        )
+
     noisy_setup = "Write-Output 'setup output'" if powershell else "echo 'setup output'"
     failing_setup = (
         "throw 'test setup failed'" if powershell else "echo 'test setup failed' >&2; exit 1"
     )
     setups = {
-        "working_env": noisy_setup,
+        "working_env": (noisy_setup, with_packages("base")),
         "failing_env": failing_setup,
-        "other_env": noisy_setup,
+        "other_env": (noisy_setup, with_packages("base")),
+        "changed_env": (noisy_setup, with_packages("changed")),
     }
     for name, setup in setups.items():
         hf.save_env(
@@ -674,15 +721,113 @@ def test_jobscript_records_runtime_python_inventory(
     assert working["status"] == "captured", working
     fingerprint = working["fingerprint"]
     assert observations["other_env"]["fingerprint"] == fingerprint
-    assert set(persisted["records"]) == {fingerprint}
-    inventory = persisted["records"][fingerprint]
-    assert inventory["python_version"] == sys.version.split()[0]
-    assert list(submission.environment_versions_path.iterdir()) == [
-        submission.environment_versions_path / f"{fingerprint}.json"
-    ]
+    changed = observations["changed_env"]
+    assert changed["status"] == "captured", changed
+    changed_fingerprint = changed["fingerprint"]
+    assert changed_fingerprint != fingerprint
+    assert set(persisted["records"]) == {fingerprint, changed_fingerprint}
+    for captured, commit in ((fingerprint, "a" * 40), (changed_fingerprint, "b" * 40)):
+        inventory = persisted["records"][captured]
+        assert inventory["python_version"] == sys.version.split()[0]
+        (package,) = (
+            item
+            for item in inventory["distributions"]
+            if item["name"] == "test-vcs-package"
+        )
+        assert package == {
+            "name": "test-vcs-package",
+            "version": "1.0",
+            "provenance": {"type": "git", "commit_id": commit},
+        }
+    assert {path.name for path in submission.environment_versions_path.iterdir()} == {
+        f"{fingerprint}.json",
+        f"{changed_fingerprint}.json",
+    }
     failed = observations["failing_env"]
     assert failed["status"] == "unavailable"
     assert "test setup failed" in failed["error"]
+
+
+def test_runtime_inventory_samples_editable_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("Git is not installed")
+    checkout = tmp_path / "editable checkout #%"
+    checkout.mkdir()
+
+    def run_git(*args: str) -> str:
+        return subprocess.check_output(
+            [git, "-C", str(checkout), *args], text=True, timeout=10
+        ).strip()
+
+    run_git("init", "-q")
+    run_git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "initial",
+        "--allow-empty",
+    )
+    head = run_git("rev-parse", "HEAD")
+    packages = tmp_path / "packages"
+    _write_test_distribution(
+        packages,
+        "test-editable-package",
+        json.dumps({"url": checkout.as_uri(), "dir_info": {"editable": True}}),
+    )
+    _write_test_distribution(packages, "test-plain-package")
+    _write_test_distribution(packages, "test-invalid-package", "{invalid json")
+    monkeypatch.setenv("PYTHONPATH", str(packages))
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not the checkout"))
+    probe = tmp_path / "probe.py"
+    result = tmp_path / "inventory.json"
+    probe.write_text(
+        environment_versions._PROBE.replace("__APP_DIST__", repr("hpcflow")).replace(
+            "__OUTPUT__", repr(str(result))
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    def capture() -> dict[str, dict[str, object]]:
+        subprocess.run(
+            [sys.executable, "-S", str(probe)], cwd=tmp_path, check=True, timeout=15
+        )
+        return {
+            item["name"]: item
+            for item in json.loads(result.read_text(encoding="utf-8"))["distributions"]
+        }
+
+    clean = capture()
+    assert clean["test-editable-package"]["provenance"] == {
+        "type": "editable",
+        "commit_id": head,
+        "dirty": False,
+    }
+    assert "provenance" not in clean["test-plain-package"]
+    assert clean["test-invalid-package"]["provenance"] == {
+        "type": "unknown",
+        "reason": "invalid_direct_url",
+    }
+    (checkout / "untracked.txt").write_text("changed", encoding="utf-8", newline="\n")
+    assert capture()["test-editable-package"]["provenance"] == {
+        "type": "editable",
+        "commit_id": head,
+        "dirty": True,
+    }
+    monkeypatch.setenv("PATH", str(tmp_path / "no-git"))
+    assert capture()["test-editable-package"]["provenance"] == {
+        "type": "editable",
+        "commit_id": None,
+        "dirty": None,
+    }
 
 
 def test_runtime_inventory_timeout_is_recorded(

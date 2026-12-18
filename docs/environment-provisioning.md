@@ -824,6 +824,19 @@ HPCFlow/MatFlow distribution versions when installed, and installed Python
 distributions. Each probe has up to 120 seconds, including environment setup.
 Failures and timeouts are recorded as unavailable and do not stop the workflow.
 
+For Git installs, a distribution's `provenance` records the resolved
+`commit_id` from its installation metadata (PEP 610), not the requested
+branch or tag. For editable installs, it records the local checkout's current
+`commit_id` and whether Git reports tracked or untracked changes (`dirty`).
+These fields are `null` when Git cannot determine them. Packages without
+installation origin metadata have no `provenance` field, while malformed origin
+metadata is marked unknown. Source URLs and checkout paths are not stored in
+this field.
+
+Provenance participates in the inventory hash, so the same package version
+at different commits produces different inventories. A dirty flag does not
+capture the modified files or distinguish different edits at the same commit.
+
 Only the saved inventory JSON files remain in `environment_versions` after
 capture; the probe scripts and raw results are temporary. Inventories are
 content-addressed and stored once per submission; jobscript

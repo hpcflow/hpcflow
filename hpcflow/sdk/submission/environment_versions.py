@@ -24,20 +24,121 @@ if TYPE_CHECKING:
     from hpcflow.sdk.submission.jobscript import Jobscript
 
 
-_PROBE = """\
+_PROBE = r"""
+from functools import cache
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import subprocess
 import sys
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+
+def git_commit_id(value):
+    if isinstance(value, str) and re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value, re.IGNORECASE
+    ):
+        return value.lower()
+    return None
+
+
+def local_source_path(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme != "file" or url.netloc.lower() not in ("", "localhost"):
+            return None
+        pathname = url2pathname(url.path)
+    except (OSError, ValueError):
+        return None
+    if "\0" in pathname or pathname.startswith(("//", "\\")):
+        return None
+    path = Path(pathname)
+    return path if path.is_absolute() else None
+
+
+@cache
+def checkout_git_state(path):
+    if path is None:
+        return None, None
+    git = shutil.which("git")
+    if git is None:
+        return None, None
+    # Inspect the checkout from the installation metadata, not a Git context
+    # inherited from the job. Do not override Git's ownership checks.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("GIT_")
+    }
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1")
+    try:
+        process = subprocess.run(
+            [
+                git, "-c", "core.fsmonitor=false", "-C", str(path), "status",
+                "--porcelain=v2", "--branch", "--no-ahead-behind",
+                "--untracked-files=normal",
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    if process.returncode:
+        return None, None
+    commit = None
+    for line in process.stdout.splitlines():
+        if line.startswith(b"# branch.oid "):
+            commit = git_commit_id(
+                line.removeprefix(b"# branch.oid ").decode("ascii", errors="replace")
+            )
+        elif not line.startswith(b"# "):
+            return commit, True
+    return commit, False
+
+
+def distribution_record(item):
+    record = {"name": item.name, "version": item.version}
+    try:
+        text = item.read_text("direct_url.json")
+        if text is None:
+            return record
+        origin = json.loads(text)
+    except (OSError, ValueError):
+        origin = None
+    if not isinstance(origin, dict):
+        record["provenance"] = {"type": "unknown", "reason": "invalid_direct_url"}
+        return record
+
+    directory = origin.get("dir_info")
+    vcs = origin.get("vcs_info")
+    if isinstance(directory, dict) and directory.get("editable") is True:
+        commit, dirty = checkout_git_state(local_source_path(origin.get("url")))
+        record["provenance"] = {
+            "type": "editable", "commit_id": commit, "dirty": dirty
+        }
+    elif isinstance(vcs, dict) and vcs.get("vcs") == "git":
+        record["provenance"] = {
+            "type": "git", "commit_id": git_commit_id(vcs.get("commit_id"))
+        }
+    return record
+
 
 distributions = sorted(
-    (
-        {"name": item.name, "version": item.version}
-        for item in importlib.metadata.distributions()
+    (distribution_record(item) for item in importlib.metadata.distributions()),
+    key=lambda item: (
+        item["name"].casefold(), item["version"], item["name"],
+        json.dumps(item.get("provenance"), sort_keys=True),
     ),
-    key=lambda item: (item["name"].casefold(), item["version"], item["name"]),
 )
 versions = {
     re.sub(r"[-_.]+", "-", item["name"]).casefold(): item["version"]
@@ -50,7 +151,7 @@ Path(__OUTPUT__).write_text(json.dumps({
     "hpcflow_version": versions.get("hpcflow"),
     "application_version": versions.get(application),
     "distributions": distributions,
-}), encoding="utf-8", newline="\\n")
+}), encoding="utf-8", newline="\n")
 """
 
 
