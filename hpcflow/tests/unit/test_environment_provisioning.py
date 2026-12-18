@@ -28,7 +28,13 @@ from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
-from hpcflow.sdk.monitoring.environment_versions import _lock_requirements
+from hpcflow.sdk.monitoring.environment_versions import (
+    EnvironmentVersionObservation,
+    _lock_requirements,
+    _print_distributions,
+    _summary_table,
+    compare_provisioning,
+)
 from hpcflow.sdk.submission import environment_versions
 from hpcflow.sdk.utils.envs import get_env_py_exe, get_python_executables
 
@@ -1106,6 +1112,60 @@ def test_old_inventory_does_not_guess_lock_markers_from_viewing_host() -> None:
     )
     assert requirements == {}
     assert marker_unknown is True
+
+
+def test_partial_provisioning_check_shows_all_reasons() -> None:
+    observation = EnvironmentVersionObservation(
+        submission=0,
+        jobscript=0,
+        array=False,
+        name="parser",
+        specifiers={},
+        status="captured",
+        captured_at=None,
+        fingerprint="a" * 64,
+        error=None,
+        inventory={
+            "distributions": [
+                {
+                    "name": "hpcflow",
+                    "version": "0.5.0",
+                    "provenance": {
+                        "type": "editable",
+                        "commit_id": "b" * 40,
+                        "dirty": True,
+                    },
+                }
+            ]
+        },
+        provisioning={
+            "installation": {
+                "method": "uv",
+                "requirements_lock": (
+                    'linux-only==1.0; sys_platform == "linux"\n'
+                ),
+                "editable_sources": [
+                    {"package": "hpcflow", "revision": None, "dirty": True}
+                ],
+            }
+        },
+    )
+
+    comparison = compare_provisioning(observation)
+    assert comparison["status"] == "partial"
+    assert "platform-specific lock entries were not compared" in comparison["detail"]
+    assert "hpcflow" in comparison["detail"]
+    assert "baseline revision cannot be compared" in comparison["detail"]
+
+    output = StringIO()
+    Console(file=output, width=240).print(_summary_table([observation], True))
+    assert "platform-specific lock entries were not compared" in output.getvalue()
+    assert "baseline revision cannot be compared" in output.getvalue()
+
+    output = StringIO()
+    _print_distributions(Console(file=output, width=240), [observation], None, True)
+    assert "platform-specific lock entries were not compared" in output.getvalue()
+    assert "baseline revision cannot be compared" in output.getvalue()
 
 
 def test_unknown_prefix_is_never_removed(manifest, tmp_path, installation):

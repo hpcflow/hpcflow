@@ -353,11 +353,25 @@ def compare_provisioning(
         ),
         "packages": checks,
     }
+    details = []
     if marker_unknown:
-        comparison["detail"] = (
+        details.append(
             "The inventory predates captured platform markers; "
             "platform-specific lock entries were not compared."
         )
+    for check in checks:
+        if check["status"] == "baseline-dirty":
+            details.append(
+                f"Provisioning recorded editable package {check['name']} with a "
+                "dirty working tree, so its baseline revision cannot be compared."
+            )
+        elif check["status"] == "source-unknown":
+            details.append(
+                f"The source revision for {check['name']} could not be verified "
+                "against provisioning."
+            )
+    if details:
+        comparison["detail"] = " ".join(details)
     return comparison
 
 
@@ -426,6 +440,10 @@ def _summary_table(
             note = item.error.strip().splitlines()[-1] if item.error.strip() else ""
         elif item.array:
             note = "sampled from array task 1"
+        if check_provisioning:
+            detail = compare_provisioning(item).get("detail")
+            if detail:
+                note = "; ".join(filter(None, (note, detail)))
         row = [
             str(item.submission),
             str(item.jobscript),
@@ -483,6 +501,8 @@ def _print_distributions(
         comparison = compare_provisioning(items[0]) if check_provisioning else None
         if comparison is not None:
             console.print(f"Provisioning comparison: {comparison['status']}")
+            if comparison.get("detail"):
+                console.print(escape(comparison["detail"]))
         comparison_packages = (
             [
                 check
