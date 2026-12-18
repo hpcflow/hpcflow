@@ -27,7 +27,8 @@ from hpcflow.sdk.cli_common import (
     delete_option,
     check_envs_option,
     warn_on_validation_failure_option,
-    record_environment_versions_option,
+    check_warn_on_validation_failure,
+    record_env_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -221,7 +222,7 @@ def get_demo_workflow_CLI(app: BaseApp):
     @cancel_opt
     @submit_status_opt
     @submit_quiet_opt
-    @record_environment_versions_option
+    @record_env_versions_option
     @timeit_exec_opt
     @modify_js_opt
     def make_and_submit_demo_workflow(
@@ -253,14 +254,13 @@ def get_demo_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: tuple[str, ...] = (),
-        record_environment_versions: bool = False,
+        record_env_versions: bool | None = None,
     ):
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
-        if warn_on_validation_failure and not check_envs:
-            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = app.make_and_submit_demo_workflow(
             workflow_name=workflow_name,
             template_format=format,
@@ -291,7 +291,7 @@ def get_demo_workflow_CLI(app: BaseApp):
             status=status,
             quiet=quiet,
             timeit=timeit,
-            record_environment_versions=record_environment_versions,
+            record_env_versions=record_env_versions,
         )
         if print_idx:
             assert isinstance(out, tuple)

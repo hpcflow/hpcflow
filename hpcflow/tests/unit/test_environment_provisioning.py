@@ -553,7 +553,7 @@ def test_provisioned_python_script_matches_multicore_submission(
         name="multicore_python", tasks=[task], resources={"any": {"num_cores": 8}}
     )
     workflow = hf.Workflow.from_template(template, path=tmp_path, store="json")
-    submission = workflow.add_submission()
+    submission = workflow.add_submission(record_env_versions=False)
     assert submission is not None
     submission.jobscripts[0]._set_shell_idx(0)
     script_path = submission.jobscripts[0].write_jobscript()
@@ -682,7 +682,7 @@ def test_jobscript_records_runtime_python_inventory(
         path=workflow_root,
         store=store,
     )
-    submission = workflow.add_submission(record_environment_versions=True)
+    submission = workflow.add_submission(record_env_versions=True)
     assert submission is not None
     (jobscript,) = submission.jobscripts
     jobscript._set_shell_idx(0)
@@ -874,7 +874,7 @@ def test_runtime_inventory_timeout_is_recorded(
         path=tmp_path,
         store="json",
     )
-    submission = workflow.add_submission(record_environment_versions=True)
+    submission = workflow.add_submission(record_env_versions=True)
     assert submission is not None
     monkeypatch.setattr(environment_versions, "DEFAULT_PYTHON_CHECK_TIMEOUT", 2)
 
@@ -978,7 +978,7 @@ def _recorded_inventory_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         path=tmp_path,
         store="json",
     )
-    assert workflow.add_submission(record_environment_versions=True) is not None
+    assert workflow.add_submission(record_env_versions=True) is not None
     workflow._record_python_environments(0, 0)
     return workflow
 
@@ -1102,10 +1102,10 @@ def test_show_env_versions_explains_unrecorded_submissions(tmp_path: Path) -> No
         path=tmp_path,
         store="json",
     )
-    assert workflow.add_submission() is not None
+    assert workflow.add_submission(record_env_versions=False) is not None
     result = _show_env_versions(workflow)
     assert result.exit_code == 0, result.output
-    assert "Submit with --record-environment-versions" in result.output
+    assert "Submit with --record-env-versions" in result.output
 
 
 def test_old_inventory_does_not_guess_lock_markers_from_viewing_host() -> None:
@@ -1379,7 +1379,7 @@ def test_import_registers_in_provisioned_file_and_moves_legacy_import(manifest):
     assert read_YAML_file(config_dir / "configured_envs.yaml") == []
 
 
-def test_env_list_groups_equivalent_names_and_shows_stored_spelling(
+def test_env_list_groups_equivalent_names_under_canonical_name(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(hf, "environment_name_suffix", "_env")
@@ -1399,7 +1399,8 @@ def test_env_list_groups_equivalent_names_and_shows_stored_spelling(
     rows = [row for row in rows if len(row) > 3 and row[0].isdigit()]
     solver_rows = [row for row in rows if row[1] == "solver"]
     assert len(solver_rows) == 2
-    assert solver_rows[0][1:4] == ["solver", "(solver_env)", "-"]
+    assert solver_rows[0][1:3] == ["solver", "-"]
+    assert "(solver_env)" not in listed.output
     assert " ".join(solver_rows[1][2:6]) == "site: test, version: 3.0.2"
     ids = [int(row[0]) for row in rows if row[1] == "solver"]
     assert ids[1] == ids[0] + 1

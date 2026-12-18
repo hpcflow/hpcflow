@@ -4334,7 +4334,7 @@ class Workflow(AppAware):
         tasks: Sequence[int] | None = None,
         quiet: bool = False,
         timeit: bool = False,
-        record_environment_versions: bool = False,
+        record_env_versions: bool = False,
         check_envs: bool = False,
         warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
@@ -4361,6 +4361,7 @@ class Workflow(AppAware):
         check_envs
             Run available environment checks locally before launching any jobs.
             Report unsupported environments. No installations or image pulls are made.
+            If not set, use the ``check_envs`` config item (default True).
         warn_on_validation_failure
             Names of environments whose check-output validation failures are
             reported as warnings instead of errors. Requires ``check_envs``.
@@ -4370,9 +4371,10 @@ class Workflow(AppAware):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
-        record_environment_versions
+        record_env_versions
             Capture Python package inventories once per jobscript when this method
-            creates a new submission.
+            creates a new submission. If not set, use the ``record_env_versions``
+            config item (default True).
         """
 
         # generate a new submission if there are no pending submissions:
@@ -4386,7 +4388,7 @@ class Workflow(AppAware):
                     min_jobscripts=min_jobscripts,
                     status=status,
                     timeit=timeit,
-                    record_environment_versions=record_environment_versions,
+                    record_env_versions=record_env_versions,
                 )
             ):
                 if status:
@@ -4454,8 +4456,8 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        record_environment_versions: bool = False,
-        check_envs: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
@@ -4478,8 +4480,8 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        record_environment_versions: bool = False,
-        check_envs: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
@@ -4501,8 +4503,8 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        record_environment_versions: bool = False,
-        check_envs: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
@@ -4536,6 +4538,7 @@ class Workflow(AppAware):
         check_envs
             Run available environment checks locally before launching any jobs.
             Report unsupported environments. No installations or image pulls are made.
+            If not set, use the ``check_envs`` config item (default True).
         warn_on_validation_failure
             Names of environments whose check-output validation failures are
             reported as warnings instead of errors. Requires ``check_envs``.
@@ -4569,11 +4572,16 @@ class Workflow(AppAware):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
-        record_environment_versions
+        record_env_versions
             Capture Python package inventories once per jobscript when this method
-            creates a new submission.
+            creates a new submission. If not set, use the ``record_env_versions``
+            config item (default True).
         """
 
+        check_envs = self._submission_default("check_envs", check_envs)
+        record_env_versions = self._submission_default(
+            "record_env_versions", record_env_versions
+        )
         if warn_on_validation_failure and not check_envs:
             raise ValueError("warn_on_validation_failure requires check_envs.")
 
@@ -4604,7 +4612,7 @@ class Workflow(AppAware):
                     tasks=tasks,
                     quiet=quiet,
                     timeit=timeit,
-                    record_environment_versions=record_environment_versions,
+                    record_env_versions=record_env_versions,
                     follow=follow,
                     check_envs=check_envs,
                     warn_on_validation_failure=warn_on_validation_failure,
@@ -5031,6 +5039,11 @@ class Workflow(AppAware):
             for sub in self.submissions:
                 sub.cancel(quiet=quiet)
 
+    @load_workflow_config
+    def _submission_default(self, name: str, value: bool | None) -> bool:
+        """Resolve an unset submission option from the workflow or app config."""
+        return bool(self._app.config.get(name)) if value is None else value
+
     def add_submission(
         self,
         tasks: list[int] | None = None,
@@ -5039,7 +5052,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: bool = True,
         timeit: bool = False,
-        record_environment_versions: bool = False,
+        record_env_versions: bool | None = None,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5062,6 +5075,9 @@ class Workflow(AppAware):
         status_context: AbstractContextManager[Status] | AbstractContextManager[None] = (
             rich.console.Console().status("") if status else nullcontext()
         )
+        record_env_versions = self._submission_default(
+            "record_env_versions", record_env_versions
+        )
         with status_context as status_, self._store.cached_load(), self.batch_update():
             return self._add_submission(
                 tasks,
@@ -5070,7 +5086,7 @@ class Workflow(AppAware):
                 min_jobscripts,
                 status_,
                 timeit,
-                record_environment_versions,
+                record_env_versions,
             )
 
     @TimeIt.decorator
@@ -5083,7 +5099,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: Status | None = None,
         timeit: bool = False,
-        record_environment_versions: bool = False,
+        record_env_versions: bool = False,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5119,7 +5135,7 @@ class Workflow(AppAware):
                 ),
                 JS_parallelism=JS_parallelism,
                 timeit=timeit,
-                record_environment_versions=record_environment_versions,
+                record_env_versions=record_env_versions,
             )
             if status:
                 status.update("Adding new submission: setting environments...")
@@ -5151,7 +5167,7 @@ class Workflow(AppAware):
         sub_obj.js_run_ids_path.mkdir(exist_ok=True)
         sub_obj.scripts_path.mkdir(exist_ok=True)
         sub_obj.commands_path.mkdir(exist_ok=True)
-        if sub_obj.record_environment_versions:
+        if sub_obj.record_env_versions:
             sub_obj.environment_versions_path.mkdir(exist_ok=True)
 
         if sub_obj.needs_app_log_dir:
@@ -7384,7 +7400,7 @@ class Workflow(AppAware):
         """Print runtime Python environment inventories recorded for submissions.
 
         Inventories exist only for submissions created with
-        ``record_environment_versions=True``. By default, print one row per
+        ``record_env_versions=True``. By default, print one row per
         jobscript observation of an environment. Set ``distributions=True``, or give
         ``packages`` (comma-separated names or shell-style patterns), to list the
         distributions in each distinct selected inventory with their installation

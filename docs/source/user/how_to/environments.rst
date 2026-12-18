@@ -452,16 +452,18 @@
 Checks before submission
 ------------------------
 
-Pass ``--check-envs`` to run available runtime checks before launching jobs::
+By default, available runtime checks run before launching jobs. This is controlled
+by the ``check_envs`` config item (default ``true``), and can be overridden per
+submission::
 
-    {{ app_package_name }} go workflow.yaml --check-envs
+    {{ app_package_name }} go workflow.yaml --no-check-envs
     {{ app_package_name }} workflow /path/to/workflow submit --check-envs
 
-The Python equivalent is ``workflow.submit(check_envs=True)``. Saved environments
+The Python equivalent is ``workflow.submit(check_envs=False)``. Saved environments
 for outstanding jobs are checked before any pending submission launches. Failed
 checks stop submission. Unsupported environments are reported explicitly.
 Python checks exercise the interpreter, imports and application versions; provisioned
 UV environments also check declared editable sources. Docker checks verify the
 local pinned image and run its readiness command. Checks never install packages
 or pull images. They run on the submission host with the default shell, and do
-not establish batch-node readiness. Without the flag, submission is unchanged.
+not establish batch-node readiness. With checks disabled, submission is unchanged.

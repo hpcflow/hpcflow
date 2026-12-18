@@ -522,9 +522,10 @@ Inspect recorded Python environment versions
 
 .. jinja:: first_ctx
 
-    Submissions created with ``--record-environment-versions`` (or
-    ``record_environment_versions=True``) capture the Python distributions of
-    each environment once per jobscript. Use ``show-env-versions`` to inspect them:
+    By default, submissions capture the Python distributions of each environment
+    once per jobscript. This is controlled by the ``record_env_versions`` config
+    item, and can be overridden with ``--no-record-env-versions`` (or
+    ``record_env_versions=False``). Use ``show-env-versions`` to inspect them:
 
     .. code-block:: console
 

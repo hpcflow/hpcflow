@@ -277,10 +277,10 @@ if TYPE_CHECKING:
             status: bool = True,
             quiet: bool = False,
             timeit: bool = False,
-            record_environment_versions: bool = False,
+            record_env_versions: bool | None = None,
             follow: bool = False,
             delete: bool = False,
-            check_envs: bool = False,
+            check_envs: bool | None = None,
             warn_on_validation_failure: Sequence[str] = (),
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
@@ -318,9 +318,9 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
-            check_envs: bool = False,
+            check_envs: bool | None = None,
             warn_on_validation_failure: Sequence[str] = (),
-            record_environment_versions: bool = False,
+            record_env_versions: bool | None = None,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _SubmitWorkflow(Protocol):
@@ -339,7 +339,7 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
-            check_envs: bool = False,
+            check_envs: bool | None = None,
             warn_on_validation_failure: Sequence[str] = (),
         ) -> Mapping[int, Sequence[int]] | None: ...
 
@@ -1662,8 +1662,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
-        record_environment_versions
+        record_env_versions
             Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -1764,8 +1765,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
-        record_environment_versions
+        record_env_versions
             Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -3259,10 +3261,10 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
-        record_environment_versions: bool = False,
+        record_env_versions: bool | None = None,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
@@ -3340,6 +3342,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
         warn_on_validation_failure
             Names of environments whose check-output validation failures are
             reported as warnings instead of errors. Requires ``check_envs``.
@@ -3370,8 +3373,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
-        record_environment_versions
+        record_env_versions
             Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -3418,7 +3422,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
-            record_environment_versions=record_environment_versions,
+            record_env_versions=record_env_versions,
         )
         if return_idx:
             return (wk, submitted_js)
@@ -3596,9 +3600,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
-        record_environment_versions: bool = False,
+        record_env_versions: bool | None = None,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3672,6 +3676,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
         warn_on_validation_failure
             Names of environments whose check-output validation failures are
             reported as warnings instead of errors. Requires ``check_envs``.
@@ -3746,7 +3751,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
-            record_environment_versions=record_environment_versions,
+            record_env_versions=record_env_versions,
         )
         if return_idx:
             return (wk, submitted_js)
@@ -3766,7 +3771,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: Sequence[str] = (),
     ) -> Mapping[int, Sequence[int]] | None:
         """
@@ -3796,6 +3801,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs:
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
         warn_on_validation_failure:
             Names of environments whose check-output validation failures are
             reported as warnings instead of errors. Requires ``check_envs``.
@@ -4604,8 +4610,6 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             if method is not None and env.provisioning_method != method:
                 continue
             name = self.canonical_environment_name(env.name)
-            if name != env.name:
-                name = f"{name} ({env.name})"
             specifiers = ", ".join(f"{key}: {val}" for key, val in env.specifiers.items())
             cols = [
                 str(env_idx),

@@ -48,7 +48,8 @@ from hpcflow.sdk.cli_common import (
     delete_option,
     check_envs_option,
     warn_on_validation_failure_option,
-    record_environment_versions_option,
+    check_warn_on_validation_failure,
+    record_env_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -303,7 +304,7 @@ def _make_API_CLI(app: BaseApp):
     @cancel_opt
     @submit_status_opt
     @submit_quiet_opt
-    @record_environment_versions_option
+    @record_env_versions_option
     @timeit_exec_opt
     @modify_js_opt
     def make_and_submit_workflow(
@@ -336,9 +337,9 @@ def _make_API_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: tuple[str, ...] = (),
-        record_environment_versions: bool = False,
+        record_env_versions: bool | None = None,
     ):
         """Generate and submit a new {app_name} workflow.
 
@@ -349,8 +350,7 @@ def _make_API_CLI(app: BaseApp):
         # TODO: allow submitting a persistent workflow via this command?
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
-        if warn_on_validation_failure and not check_envs:
-            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = app.make_and_submit_workflow(
             template_file_or_str=template_file_or_str,
             is_string=string,
@@ -382,7 +382,7 @@ def _make_API_CLI(app: BaseApp):
             status=status,
             quiet=quiet,
             timeit=timeit,
-            record_environment_versions=record_environment_versions,
+            record_env_versions=record_env_versions,
         )
         if print_idx:
             assert isinstance(out, tuple)
@@ -665,14 +665,13 @@ def _make_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
-        check_envs: bool = False,
+        check_envs: bool | None = None,
         warn_on_validation_failure: tuple[str, ...] = (),
     ):
         """Submit the workflow."""
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
-        if warn_on_validation_failure and not check_envs:
-            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = wf.submit(
             JS_parallelism=js_parallelism,
             wait=wait,
@@ -753,7 +752,7 @@ def _make_workflow_CLI(app: BaseApp):
     @min_jobscripts_opt
     @submit_status_opt
     @timeit_exec_opt
-    @record_environment_versions_option
+    @record_env_versions_option
     @_pass_workflow
     def add_submission(
         wf: Workflow,
@@ -763,7 +762,7 @@ def _make_workflow_CLI(app: BaseApp):
         min_jobscripts=True,
         status=True,
         timeit=False,
-        record_environment_versions=False,
+        record_env_versions=None,
     ):
         """Add a new submission to the workflow, but do not submit."""
         wf.add_submission(
@@ -773,7 +772,7 @@ def _make_workflow_CLI(app: BaseApp):
             min_jobscripts=min_jobscripts,
             status=status,
             timeit=timeit,
-            record_environment_versions=record_environment_versions,
+            record_env_versions=record_env_versions,
         )
 
     @workflow.command(name="wait")
@@ -1069,8 +1068,8 @@ def _make_workflow_CLI(app: BaseApp):
     ):
         """Show Python environment inventories recorded at jobscript start.
 
-        Inventories are recorded for submissions made with
-        --record-environment-versions. Without --dists, print one row per jobscript
+        Inventories are recorded for submissions made with --record-env-versions,
+        which is the default. Without --dists, print one row per jobscript
         observation of an environment.
         """
         try:

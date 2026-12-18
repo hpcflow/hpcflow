@@ -1689,7 +1689,7 @@ class Jobscript(JSONLike):
             )
 
         out = header
-        if self.submission.record_environment_versions:
+        if self.submission.record_env_versions:
             capture_cmd = (
                 f'{self.workflow_app_alias} internal workflow "$WK_PATH_ARG" '
                 'record-python-environments "$SUB_IDX" "$JS_IDX"\n'

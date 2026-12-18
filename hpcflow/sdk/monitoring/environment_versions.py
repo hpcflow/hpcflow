@@ -146,7 +146,7 @@ def collect_environment_versions(
     )
     selected: list[EnvironmentVersionObservation] = []
     for submission in submissions:
-        if not submission.record_environment_versions:
+        if not submission.record_env_versions:
             continue
         data = submission.environment_versions
         for js_idx, observations in sorted(data["jobscripts"].items()):
@@ -607,10 +607,10 @@ def show_environment_versions(
         )
         return
     if not observations:
-        if not any(sub.record_environment_versions for sub in workflow.submissions):
+        if not any(sub.record_env_versions for sub in workflow.submissions):
             console.print(
                 "No runtime environment versions were recorded. Submit with "
-                "--record-environment-versions to capture them."
+                "--record-env-versions to capture them."
             )
         elif run_id is not None:
             console.print(

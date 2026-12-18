@@ -128,7 +128,7 @@ class Submission(JSONLike):
         JS_parallelism: bool | Literal["direct", "scheduled"] | None = None,
         environments: EnvironmentsList | None = None,
         timeit: bool = False,
-        record_environment_versions: bool = False,
+        record_env_versions: bool = False,
     ):
         self._index = index
         self._jobscripts = jobscripts
@@ -138,7 +138,7 @@ class Submission(JSONLike):
         self._JS_parallelism = JS_parallelism
         self._environments = environments  # assigned by _set_environments
         self._timeit = timeit
-        self._record_environment_versions = record_environment_versions
+        self._record_env_versions = record_env_versions
 
         self._submission_parts_lst: list[SubmissionPart] | None = (
             None  # assigned on first access
@@ -279,9 +279,9 @@ class Submission(JSONLike):
         return self._timeit
 
     @property
-    def record_environment_versions(self) -> bool:
+    def record_env_versions(self) -> bool:
         """Whether to capture Python package inventories at jobscript start."""
-        return self._record_environment_versions
+        return self._record_env_versions
 
     @property
     def environment_versions_path(self) -> Path:

@@ -564,8 +564,8 @@ do not establish MPI or scientific-execution readiness.
 
 If a working installation reports an unexpected version, for example because a
 locally compiled binary was built without updating its version string, pass
-`--warn-on-validation-failure NAME` to `setup`, `env provision`, or (with
-`--check-envs`) `go` and `workflow submit`. Validator failures of that
+`--warn-on-validation-failure NAME` to `setup`, `env provision`, `go` or
+`workflow submit` (where it requires environment checks to be enabled). Validator failures of that
 environment are then reported as warnings, and the warnings are listed in the
 provisioning result. Nonzero exits and timeouts still fail. The option is not
 saved, so repeat it on each command that runs the check. The name may be given
@@ -574,7 +574,7 @@ with or without the application's environment-name suffix, e.g. `damask` or
 
 ```console
 matflow setup CSF3 --warn-on-validation-failure damask
-matflow go workflow.yaml --check-envs --warn-on-validation-failure damask
+matflow go workflow.yaml --warn-on-validation-failure damask
 ```
 
 ### Staleness and cleanup
@@ -852,10 +852,11 @@ source code or make a local editable installation portable.
 
 ### Runtime Python inventories
 
-Opt in when creating a submission with
-`workflow.add_submission(record_environment_versions=True)` or
-`workflow add-submission --record-environment-versions`. Both `go` and
-`demo-workflow go` also accept `--record-environment-versions`. At jobscript start,
+Inventories are recorded by default, controlled by the `record_env_versions`
+config item (default `true`). Override it per submission with
+`workflow.add_submission(record_env_versions=False)` or
+`--record-env-versions/--no-record-env-versions` on `go`, `demo-workflow go`
+and `workflow add-submission`. At jobscript start,
 each referenced environment with a `python_script` executable is probed once
 using that executable after its setup commands. A single internal app command
 runs the probes in separate shell processes so setup does not change the
@@ -1048,10 +1049,12 @@ entry points.
 
 ## Checks before submission
 
-Use `matflow go workflow.yaml --check-envs`, or
-`matflow workflow PATH submit --check-envs` for an existing workflow. HPCFlow uses
-the same flag. The Python equivalent is `workflow.submit(check_envs=True)`; the
-make-and-submit APIs and `demo-workflow go` also accept it.
+Checks run by default, controlled by the `check_envs` config item (default
+`true`). Override per submission with `--check-envs/--no-check-envs` on
+`matflow go`, `matflow workflow PATH submit` and `demo-workflow go`. HPCFlow uses
+the same flags. The Python equivalent is `workflow.submit(check_envs=False)`; the
+make-and-submit APIs also accept it. A workflow template's `config` block can
+also set either item.
 
 Checks use the saved environment definitions for outstanding jobs, rather than
 selecting definitions from the catalogue again. All pending submissions are

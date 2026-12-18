@@ -258,7 +258,7 @@ def _probe(
 def record_python_environments(jobscript: Jobscript) -> None:
     """Probe each eligible environment and persist the observations for this jobscript."""
     submission = jobscript.submission
-    if not submission.record_environment_versions:
+    if not submission.record_env_versions:
         return
     store = jobscript.workflow._store
     num_cores = jobscript.resources.num_cores

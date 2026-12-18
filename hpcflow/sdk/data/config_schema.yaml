@@ -40,6 +40,8 @@ rules:
         - show_columns
         - show_list_columns
         - move_scratch_to_workflow
+        - check_envs
+        - record_env_versions
   - path: []
     condition:
       value.required_keys:
@@ -401,5 +403,22 @@ rules:
     doc: >
       If True, move retained custom-scratch execution directories into the workflow
       after an element iteration finishes or its remaining actions are skipped.
+    condition:
+      value.is_instance: [bool]
+
+  - path: [check_envs]
+    doc: >
+      If True (the default), run available environment checks on the submission host
+      before launching jobs, unless overridden by `--check-envs/--no-check-envs` or the
+      `check_envs` argument of the submission API.
+    condition:
+      value.is_instance: [bool]
+
+  - path: [record_env_versions]
+    doc: >
+      If True (the default), new submissions capture Python package inventories once
+      per jobscript at execution time, unless overridden by
+      `--record-env-versions/--no-record-env-versions` or the
+      `record_env_versions` argument of the submission API.
     condition:
       value.is_instance: [bool]

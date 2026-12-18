@@ -192,6 +192,26 @@ def test_workflow_preflight_finishes_before_any_submission(
         assert events == [*expected, ("submit", 0), ("submit", 1)]
 
 
+@pytest.mark.parametrize("configured", [False, True])
+def test_workflow_submit_defaults_follow_config(saved_submission, monkeypatch, configured):
+    workflow, _, schema = saved_submission
+    workflow.add_task(hf.Task(schema=schema))
+    events = []
+
+    def check(self, quiet=False, warn_on_validation_failure=()):
+        events.append(("check", self.index))
+
+    monkeypatch.setattr(Submission, "check_environments", check)
+    monkeypatch.setattr(Submission, "submit", lambda self, **kwargs: [])
+    updates = {"check_envs": configured, "record_env_versions": configured}
+    with hf.config._with_updates(updates):
+        new_sub = workflow.add_submission()
+        workflow.submit(status=False, quiet=True)
+    assert new_sub is not None
+    assert new_sub.record_env_versions is configured
+    assert events == ([("check", 0), ("check", 1)] if configured else [])
+
+
 def test_direct_submission_flag_checks_before_scheduler_probe(
     saved_submission, monkeypatch
 ):
