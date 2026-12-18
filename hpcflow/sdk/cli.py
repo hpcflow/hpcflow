@@ -1008,6 +1008,11 @@ def _make_workflow_CLI(app: BaseApp):
         "packages",
         help="Only list these distributions: comma-separated names or patterns (numpy,damask*). Implies --dists.",
     )
+    @click.option(
+        "--check-provisioning",
+        is_flag=True,
+        help="Compare installed packages with the saved provisioning record.",
+    )
     @click.option("--json", "as_json", is_flag=True, help="Print JSON instead of tables.")
     @_pass_workflow
     def show_env_versions(
@@ -1018,6 +1023,7 @@ def _make_workflow_CLI(app: BaseApp):
         run_id: int | None,
         distributions: bool,
         packages: str | None,
+        check_provisioning: bool,
         as_json: bool,
     ):
         """Show Python environment inventories recorded at jobscript start.
@@ -1034,6 +1040,7 @@ def _make_workflow_CLI(app: BaseApp):
                 run_id=run_id,
                 distributions=distributions,
                 packages=packages,
+                check_provisioning=check_provisioning,
                 as_json=as_json,
             )
         except ValueError as error:

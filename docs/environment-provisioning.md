@@ -851,6 +851,7 @@ Inspect them from the command line with `show-env-versions`:
 matflow workflow WORKFLOW_REF show-env-versions
 matflow workflow WORKFLOW_REF show-env-versions --run-id 12 --package 'damask*,numpy'
 matflow workflow WORKFLOW_REF show-env-versions --sub 0 --js 1 --env damask_parse --dists
+matflow workflow WORKFLOW_REF show-env-versions --run-id 12 --check-provisioning --dists
 matflow workflow WORKFLOW_REF show-env-versions --json
 ```
 
@@ -862,6 +863,14 @@ filters those by comma-separated names or shell-style patterns, and implies
 `--dists`. `--run-id` selects the observation for that run's environment in
 the jobscript that ran it. The Python equivalent is
 `workflow.show_environment_versions(...)`.
+
+Add `--check-provisioning` to compare installed versions and editable source
+revisions with the saved provisioning record. For isolated UV environments, the
+comparison also reports distributions not listed in the lock or application
+package records. This is a comparison with the saved recipe, not a byte-for-byte
+snapshot from installation time: it does not identify when an extra package was
+added, and environments without a complete recorded lock are reported as partial
+or not comparable.
 
 For an array jobscript, only array task 1 samples the environments, so array
 size does not multiply probes or records. This is a sample from that task, not

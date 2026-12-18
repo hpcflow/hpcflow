@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from hashlib import sha256
 import json
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, AbstractSet, Any
 
 from rich import box
 from rich.console import Console
@@ -14,6 +15,8 @@ from rich.markup import escape
 from rich.table import Table
 
 from hpcflow.sdk.submission.environment_versions import environment_identity
+from packaging.markers import Marker, default_environment
+from packaging.requirements import Requirement
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -37,6 +40,7 @@ class EnvironmentVersionObservation:
     fingerprint: str | None
     error: str | None
     inventory: dict[str, Any] | None
+    provisioning: dict[str, Any] | None
 
     @property
     def label(self) -> str:
@@ -157,6 +161,9 @@ def collect_environment_versions(
                 ):
                     continue
                 fingerprint = item.get("fingerprint")
+                environment_definition = submission.environments.get(
+                    name=item["name"], **dict(item.get("specifiers") or {})
+                )
                 selected.append(
                     EnvironmentVersionObservation(
                         submission=submission.index,
@@ -169,14 +176,195 @@ def collect_environment_versions(
                         fingerprint=fingerprint,
                         error=item.get("error"),
                         inventory=data["records"].get(fingerprint),
+                        provisioning=(
+                            dict(environment_definition.provisioning)
+                            if environment_definition.provisioning
+                            else None
+                        ),
                     )
                 )
     return selected
 
 
+def _lock_requirements(
+    lock: str, inventory: dict[str, Any]
+) -> tuple[dict[str, Requirement], bool]:
+    environment: dict[str, str | AbstractSet[str]] = {
+        key: value
+        for key, value in default_environment().items()
+        if isinstance(value, str)
+    }
+    environment["extra"] = set()
+    captured_environment = inventory.get("marker_environment")
+    marker_environment_available = isinstance(captured_environment, dict)
+    if isinstance(captured_environment, dict):
+        for key, value in captured_environment.items():
+            if isinstance(key, str) and isinstance(value, str):
+                environment[key] = value
+    requirements: dict[str, Requirement] = {}
+    marker_unknown = False
+    for line in lock.splitlines():
+        if not line or line[0].isspace():
+            continue
+        line = line.strip().rstrip("\\").strip()
+        if not line or line.startswith("#"):
+            continue
+        requirement_text = re.split(r"\s+--hash=", line, maxsplit=1)[0].strip()
+        requirement = Requirement(requirement_text)
+        if requirement.marker:
+            if not marker_environment_available:
+                marker_unknown = True
+                continue
+            if not requirement.marker.evaluate(environment):
+                continue
+        requirements[_canonical(requirement.name)] = requirement
+    return requirements, marker_unknown
+
+
+def compare_provisioning(
+    observation: EnvironmentVersionObservation,
+) -> dict[str, Any]:
+    """Compare recorded package expectations with one captured inventory."""
+    provisioning = observation.provisioning
+    if not provisioning:
+        return {"status": "not-provisioned", "packages": []}
+    inventory = observation.inventory
+    if not inventory:
+        return {"status": "unavailable", "packages": []}
+    installation = provisioning.get("installation")
+    if not isinstance(installation, dict):
+        return {"status": "not-comparable", "packages": []}
+
+    requirements, marker_unknown = _lock_requirements(
+        installation.get("requirements_lock") or "", inventory
+    )
+    expected: dict[str, dict[str, Any]] = {
+        name: {"name": requirement.name, "specifier": str(requirement.specifier)}
+        for name, requirement in requirements.items()
+    }
+    for item in installation.get("application_packages", []):
+        if isinstance(item, dict) and isinstance(item.get("package"), str):
+            name = _canonical(item["package"])
+            expected[name] = {
+                "name": item["package"],
+                "version": item.get("version"),
+                "source": item.get("source"),
+            }
+    editable_sources: dict[str, dict[str, Any]] = {}
+    for item in installation.get("editable_sources", []):
+        if isinstance(item, dict) and isinstance(item.get("package"), str):
+            name = _canonical(item["package"])
+            editable_sources[name] = item
+            expected.setdefault(name, {"name": item["package"]})
+
+    installed = {
+        _canonical(item["name"]): item
+        for item in inventory.get("distributions", [])
+        if isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and isinstance(item.get("version"), str)
+    }
+    checks: list[dict[str, Any]] = []
+    for name, wanted in expected.items():
+        actual = installed.get(name)
+        check: dict[str, Any] = {
+            "name": wanted["name"],
+            "expected": wanted.get("version") or wanted.get("specifier") or "editable",
+            "installed": actual.get("version") if actual else None,
+            "status": "match",
+        }
+        if actual is None:
+            check["status"] = "missing"
+        elif name in requirements:
+            requirement = requirements[name]
+            if requirement.specifier and not requirement.specifier.contains(
+                actual["version"], prereleases=True
+            ):
+                check["status"] = "version-mismatch"
+        elif "version" in wanted and actual["version"] != wanted["version"]:
+            check["status"] = "version-mismatch"
+
+        source = editable_sources.get(name)
+        if actual is not None and source is not None:
+            provenance = actual.get("provenance") or {}
+            expected_revision = source.get("revision")
+            actual_revision = provenance.get("commit_id")
+            if (
+                expected_revision
+                and actual_revision
+                and expected_revision != actual_revision
+            ):
+                check["status"] = "commit-mismatch"
+            elif expected_revision and actual_revision is None:
+                check["status"] = "source-unknown"
+            elif source.get("dirty") is False and provenance.get("dirty") is True:
+                check["status"] = "working-tree-dirty"
+            elif source.get("dirty") is True:
+                check["status"] = "baseline-dirty"
+            elif expected_revision is None:
+                check["status"] = "source-unknown"
+        elif actual is not None and wanted.get("source") in {"pypi", "wheel"}:
+            if (actual.get("provenance") or {}).get("type") in {"git", "editable"}:
+                check["status"] = "source-mismatch"
+        checks.append(check)
+
+    complete_uv_lock = (
+        installation.get("method") == "uv"
+        and not installation.get("current_environment")
+        and isinstance(installation.get("requirements_lock"), str)
+        and not marker_unknown
+    )
+    if complete_uv_lock:
+        for name, actual in installed.items():
+            if name not in expected:
+                checks.append(
+                    {
+                        "name": actual["name"],
+                        "expected": "not in provisioning record",
+                        "installed": actual["version"],
+                        "status": "unlocked",
+                    }
+                )
+
+    checks.sort(key=lambda item: _canonical(item["name"]))
+    mismatch_statuses = {
+        "missing",
+        "version-mismatch",
+        "commit-mismatch",
+        "working-tree-dirty",
+        "source-mismatch",
+        "unlocked",
+    }
+    has_mismatch = any(item["status"] in mismatch_statuses for item in checks)
+    has_unknown = (
+        any(item["status"] in {"source-unknown", "baseline-dirty"} for item in checks)
+        or marker_unknown
+    )
+    has_expectations = bool(expected)
+    comparison = {
+        "status": (
+            "drift"
+            if has_mismatch
+            else (
+                "partial"
+                if has_unknown
+                else "matched" if has_expectations else "not-comparable"
+            )
+        ),
+        "packages": checks,
+    }
+    if marker_unknown:
+        comparison["detail"] = (
+            "The inventory predates captured platform markers; "
+            "platform-specific lock entries were not compared."
+        )
+    return comparison
+
+
 def environment_versions_data(
     observations: Sequence[EnvironmentVersionObservation],
     packages: str | Sequence[str] | None = None,
+    check_provisioning: bool = False,
 ) -> dict[str, Any]:
     """JSON-compatible observations plus each distinct (optionally filtered) inventory."""
     patterns = _package_patterns(packages)
@@ -201,6 +389,11 @@ def environment_versions_data(
                 "captured_at": item.captured_at,
                 "fingerprint": item.fingerprint,
                 "error": item.error,
+                **(
+                    {"provisioning_check": compare_provisioning(item)}
+                    if check_provisioning
+                    else {}
+                ),
             }
             for item in observations
         ],
@@ -208,7 +401,9 @@ def environment_versions_data(
     }
 
 
-def _summary_table(observations: Sequence[EnvironmentVersionObservation]) -> Table:
+def _summary_table(
+    observations: Sequence[EnvironmentVersionObservation], check_provisioning: bool
+) -> Table:
     table = Table(box=box.SQUARE)
     for title in (
         "Sub",
@@ -222,6 +417,8 @@ def _summary_table(observations: Sequence[EnvironmentVersionObservation]) -> Tab
         "Note",
     ):
         table.add_column(title)
+    if check_provisioning:
+        table.add_column("Provisioning")
     for item in observations:
         inventory = item.inventory or {}
         note = ""
@@ -229,7 +426,7 @@ def _summary_table(observations: Sequence[EnvironmentVersionObservation]) -> Tab
             note = item.error.strip().splitlines()[-1] if item.error.strip() else ""
         elif item.array:
             note = "sampled from array task 1"
-        table.add_row(
+        row = [
             str(item.submission),
             str(item.jobscript),
             escape(item.label),
@@ -239,7 +436,10 @@ def _summary_table(observations: Sequence[EnvironmentVersionObservation]) -> Tab
             str(len(inventory["distributions"])) if inventory else _MISSING,
             item.fingerprint[:12] if item.fingerprint else _MISSING,
             escape(note),
-        )
+        ]
+        if check_provisioning:
+            row.append(compare_provisioning(item)["status"])
+        table.add_row(*row)
     return table
 
 
@@ -247,20 +447,27 @@ def _print_distributions(
     console: Console,
     observations: Sequence[EnvironmentVersionObservation],
     patterns: list[str] | None,
+    check_provisioning: bool,
 ) -> None:
     groups: dict[str, list[EnvironmentVersionObservation]] = {}
     for item in observations:
         if item.fingerprint and item.inventory:
-            groups.setdefault(item.fingerprint, []).append(item)
+            group = item.fingerprint
+            if check_provisioning:
+                provisioning = json.dumps(item.provisioning, sort_keys=True, default=str)
+                group += sha256(provisioning.encode("utf-8")).hexdigest()
+            groups.setdefault(group, []).append(item)
         else:
             console.print(
                 f"[bold]{escape(item.label)}[/bold]: submission {item.submission}, "
                 f"jobscript {item.jobscript} - {item.status}"
                 + (f": {escape(item.error)}" if item.error else "")
             )
-    for fingerprint, items in groups.items():
+    for group, items in groups.items():
         inventory = items[0].inventory
         assert inventory is not None
+        fingerprint = items[0].fingerprint
+        assert fingerprint is not None
         users = ", ".join(
             f"{escape(item.label)} (submission {item.submission}, jobscript "
             f"{item.jobscript}{', array task 1' if item.array else ''})"
@@ -273,18 +480,66 @@ def _print_distributions(
             f"{escape(inventory.get('python_executable') or _MISSING)}"
         )
         distributions = _filter_distributions(inventory["distributions"], patterns)
-        if not distributions:
+        comparison = compare_provisioning(items[0]) if check_provisioning else None
+        if comparison is not None:
+            console.print(f"Provisioning comparison: {comparison['status']}")
+        comparison_packages = (
+            [
+                check
+                for check in comparison["packages"]
+                if patterns is None
+                or any(
+                    fnmatchcase(_canonical(check["name"]), pattern)
+                    for pattern in patterns
+                )
+            ]
+            if comparison
+            else []
+        )
+        if not distributions and not comparison_packages:
             console.print("No distributions match the requested packages.")
             continue
         table = Table(box=box.SQUARE)
-        for title in ("Name", "Version", "Source"):
+        for title in (
+            ("Name", "Expected", "Installed", "Source", "Check")
+            if check_provisioning
+            else ("Name", "Version", "Source")
+        ):
             table.add_column(title)
+        checks = {_canonical(item["name"]): item for item in comparison_packages}
         for distribution in distributions:
-            table.add_row(
-                escape(distribution["name"]),
-                escape(distribution["version"]),
-                escape(describe_source(distribution.get("provenance"))),
-            )
+            name = _canonical(distribution["name"])
+            if check_provisioning:
+                check = checks.get(name)
+                table.add_row(
+                    escape(distribution["name"]),
+                    escape(check["expected"] if check else "—"),
+                    escape(distribution["version"]),
+                    escape(describe_source(distribution.get("provenance"))),
+                    check["status"] if check else "unlocked",
+                )
+            else:
+                table.add_row(
+                    escape(distribution["name"]),
+                    escape(distribution["version"]),
+                    escape(describe_source(distribution.get("provenance"))),
+                )
+        if comparison:
+            for check in comparison_packages:
+                if check["status"] == "missing" and (
+                    patterns is None
+                    or any(
+                        fnmatchcase(_canonical(check["name"]), pattern)
+                        for pattern in patterns
+                    )
+                ):
+                    table.add_row(
+                        escape(check["name"]),
+                        escape(check["expected"]),
+                        "missing",
+                        _MISSING,
+                        check["status"],
+                    )
         console.print(table)
 
 
@@ -298,14 +553,16 @@ def show_environment_versions(
     run_id: int | None = None,
     distributions: bool = False,
     packages: str | Sequence[str] | None = None,
+    check_provisioning: bool = False,
     as_json: bool = False,
 ) -> None:
     """Print recorded runtime environment observations or their distributions.
 
     By default, show one summary row per jobscript observation. With
     ``distributions`` or ``packages``, list the distributions of each distinct
-    selected inventory with their installation source. ``packages`` takes
-    comma-separated, case-insensitive names or shell-style patterns.
+    selected inventory with their installation source.     ``packages`` takes comma-separated, case-insensitive names or shell-style
+    patterns. ``check_provisioning`` compares package versions and sources with
+    saved provisioning expectations.
     """
     console = console or Console()
     patterns = _package_patterns(packages)
@@ -318,7 +575,12 @@ def show_environment_versions(
     )
     if as_json:
         console.print(
-            json.dumps(environment_versions_data(observations, packages), indent=2),
+            json.dumps(
+                environment_versions_data(
+                    observations, packages, check_provisioning=check_provisioning
+                ),
+                indent=2,
+            ),
             markup=False,
             highlight=False,
             soft_wrap=True,
@@ -338,6 +600,6 @@ def show_environment_versions(
             console.print("No recorded environment versions match the selection.")
         return
     if distributions or patterns is not None:
-        _print_distributions(console, observations, patterns)
+        _print_distributions(console, observations, patterns, check_provisioning)
     else:
-        console.print(_summary_table(observations))
+        console.print(_summary_table(observations, check_provisioning))

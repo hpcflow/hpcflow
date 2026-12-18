@@ -533,6 +533,12 @@ Inspect recorded Python environment versions
     ``--js`` and ``--env``, or with ``--run-id`` for the environment of a run.
     For array jobscripts, the inventory is sampled from array task 1 only.
 
+    Add ``--check-provisioning`` to compare installed package versions and editable
+    source revisions with the saved provisioning record. Isolated UV environments
+    also report packages absent from the lock/application records. This is not a
+    complete installation-time package snapshot; environments without a complete
+    lock are reported as partial or not comparable.
+
     The same inspection is available in Python:
 
     .. code-block:: python

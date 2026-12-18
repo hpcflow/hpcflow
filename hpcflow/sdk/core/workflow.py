@@ -7362,6 +7362,7 @@ class Workflow(AppAware):
         run_id: int | None = None,
         distributions: bool = False,
         packages: str | Sequence[str] | None = None,
+        check_provisioning: bool = False,
         as_json: bool = False,
     ) -> None:
         """Print runtime Python environment inventories recorded for submissions.
@@ -7373,7 +7374,9 @@ class Workflow(AppAware):
         distributions in each distinct selected inventory with their installation
         source. ``run_id`` selects the observation of that run's environment by its
         jobscript and cannot be combined with the other selectors. ``as_json``
-        prints the selected observations and inventories as JSON.
+        prints the selected observations and inventories as JSON. Set
+        ``check_provisioning`` to compare packages with saved provisioning locks and
+        source records.
         """
         from ..monitoring.environment_versions import show_environment_versions
 
@@ -7385,6 +7388,7 @@ class Workflow(AppAware):
             run_id=run_id,
             distributions=distributions,
             packages=packages,
+            check_provisioning=check_provisioning,
             as_json=as_json,
         )
 

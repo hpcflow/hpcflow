@@ -5,6 +5,7 @@ import hashlib
 from io import BytesIO, StringIO
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
+from hpcflow.sdk.monitoring.environment_versions import _lock_requirements
 from hpcflow.sdk.submission import environment_versions
 from hpcflow.sdk.utils.envs import get_env_py_exe, get_python_executables
 
@@ -883,6 +885,12 @@ def _recorded_inventory_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         "python_version": "3.12.1",
         "hpcflow_version": "1.0.0",
         "application_version": "1.0.0",
+        "marker_environment": {
+            "python_full_version": "3.12.1",
+            "python_version": "3.12",
+            "sys_platform": sys.platform,
+            "platform_system": platform.system(),
+        },
         "distributions": [
             {
                 "name": "damask-parse",
@@ -894,7 +902,9 @@ def _recorded_inventory_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 "version": "0.6.0",
                 "provenance": {"type": "editable", "commit_id": "b" * 40, "dirty": True},
             },
+            {"name": "hpcflow", "version": "1.0.0"},
             {"name": "numpy", "version": "2.0.0"},
+            {"name": "extra-package", "version": "9.0.0"},
         ],
     }
 
@@ -906,8 +916,40 @@ def _recorded_inventory_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(environment_versions, "_probe", probe)
     monkeypatch.setattr(hf, "environment_name_suffix", "_env")
     for name in ("parser_env", "broken_env"):
+        provisioning_record = (
+            {
+                "installation": {
+                    "method": "uv",
+                    "requirements_lock": (
+                        "damask-parse==0.2.0 --hash=sha256:abc\n"
+                        "numpy==2.1.0; python_version >= '3.12' "
+                        "--hash=sha256:def\n"
+                        "missing-lib==1.0 --hash=sha256:ghi\n"
+                        "future-only==1.0; python_version < '3.12' "
+                        "--hash=sha256:jkl\n"
+                    ),
+                    "application_packages": [
+                        {"package": "hpcflow", "version": "1.0.0", "source": "pypi"}
+                    ],
+                    "editable_sources": [
+                        {
+                            "package": "MatFlow",
+                            "path": str(tmp_path / "matflow"),
+                            "revision": "c" * 40,
+                            "dirty": False,
+                        }
+                    ],
+                }
+            }
+            if name == "parser_env"
+            else None
+        )
         hf.save_env(
-            hf.Environment(name=name, executables=get_python_executables(hf, "python"))
+            hf.Environment(
+                name=name,
+                executables=get_python_executables(hf, "python"),
+                provisioning=provisioning_record,
+            )
         )
     hf._load_template_components("environments")
     task = hf.Task(
@@ -969,6 +1011,22 @@ def test_show_env_versions_summarises_and_lists_distributions(
     assert "Python 3.12.1 at /opt/parser/bin/python" in listed.output
     assert "numpy" not in listed.output and "broken_env" not in listed.output
 
+    checked = _show_env_versions(
+        workflow, "--run-id", str(parser_run), "--check-provisioning", "--dists"
+    )
+    assert checked.exit_code == 0, checked.output
+    for text in (
+        "Check",
+        "drift",
+        "version-mismatch",
+        "commit-mismatch",
+        "missing",
+        "unlocked",
+    ):
+        assert text in checked.output
+    assert "extra-package" in checked.output
+    assert "missing-lib" in checked.output
+
     failed = _show_env_versions(workflow, "--run-id", str(broken_run), "--dists")
     assert failed.exit_code == 0, failed.output
     assert (
@@ -983,10 +1041,31 @@ def test_show_env_versions_summarises_and_lists_distributions(
     (observation,) = data["observations"]
     assert observation["name"] == "parser_env"
     assert observation["status"] == "captured"
-    assert [
+    assert {
         item["name"]
         for item in data["records"][observation["fingerprint"]]["distributions"]
-    ] == ["damask-parse", "MatFlow", "numpy"]
+    } == {"damask-parse", "MatFlow", "hpcflow", "numpy", "extra-package"}
+
+    checked_json = _show_env_versions(
+        workflow,
+        "--env",
+        "parser",
+        "--check-provisioning",
+        "--json",
+    )
+    assert checked_json.exit_code == 0, checked_json.output
+    (checked_observation,) = json.loads(checked_json.output)["observations"]
+    comparison = checked_observation["provisioning_check"]
+    assert comparison["status"] == "drift"
+    checks = {item["name"]: item["status"] for item in comparison["packages"]}
+    assert checks == {
+        "damask-parse": "match",
+        "extra-package": "unlocked",
+        "MatFlow": "commit-mismatch",
+        "hpcflow": "match",
+        "missing-lib": "missing",
+        "numpy": "version-mismatch",
+    }
 
     combined = _show_env_versions(workflow, "--run-id", str(parser_run), "--sub", "0")
     assert combined.exit_code == 2
@@ -1018,6 +1097,15 @@ def test_show_env_versions_explains_unrecorded_submissions(tmp_path: Path) -> No
     result = _show_env_versions(workflow)
     assert result.exit_code == 0, result.output
     assert "Submit with --record-environment-versions" in result.output
+
+
+def test_old_inventory_does_not_guess_lock_markers_from_viewing_host() -> None:
+    requirements, marker_unknown = _lock_requirements(
+        'linux-only==1.0; sys_platform == "linux"\n',
+        {"python_version": "3.12.1"},
+    )
+    assert requirements == {}
+    assert marker_unknown is True
 
 
 def test_unknown_prefix_is_never_removed(manifest, tmp_path, installation):
@@ -1269,9 +1357,7 @@ def test_cli_site_setup_progress(
     spinner_console.status.return_value = nullcontext(spinner)
     monkeypatch.setattr(
         "hpcflow.sdk.cli.Console",
-        Mock(
-            side_effect=lambda **kw: spinner_console if "file" in kw else Console(**kw)
-        ),
+        Mock(side_effect=lambda **kw: spinner_console if "file" in kw else Console(**kw)),
     )
     args = ["test-site", "--profile", str(profile), "--root", str(tmp_path)]
     if show_log:
