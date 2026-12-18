@@ -6,8 +6,11 @@ from reprlib import Repr
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from rich.pretty import Pretty
 from rich.table import Table
 from rich.text import Text
+
+from hpcflow.sdk.core.utils import get_in_container
 
 if TYPE_CHECKING:
     from hpcflow.sdk.core.workflow import Workflow
@@ -35,7 +38,13 @@ def format_output(value: Any) -> str:
     return text if len(text) <= 160 else text[:157] + "..."
 
 
-def output_table(workflow: Workflow, limit: int = 100) -> Table:
+def output_table(
+    workflow: Workflow,
+    limit: int = 100,
+    *,
+    output_name: str | None = None,
+    full: bool = False,
+) -> Table:
     """Show declared outputs of each element's last non-skipped iteration.
 
     Stored None is distinct from an unset output. Array archives are identified
@@ -43,6 +52,10 @@ def output_table(workflow: Workflow, limit: int = 100) -> Table:
     """
     if limit < 1:
         raise ValueError("Output row limit must be positive.")
+    selection = output_name.split(".") if output_name is not None else []
+    if any(not part for part in selection):
+        raise ValueError("Output paths cannot contain empty components.")
+    nested_path = selection[1:]
     table = Table(title=Text(f"Outputs: {workflow.name}"))
     for heading in ("Task", "Element", "Iteration", "Output", "Value"):
         table.add_column(heading, overflow="fold")
@@ -54,9 +67,11 @@ def output_table(workflow: Workflow, limit: int = 100) -> Table:
                 continue
             data_index = iteration.get_data_idx()
             for name in iteration.get_parameter_names("outputs"):
+                if selection and name != selection[0]:
+                    continue
                 if table.row_count == limit:
                     table.caption = (
-                        f"Limited to {limit} rows. Increase --output-limit to see more."
+                        f"Limited to {limit} rows. Increase --limit to see more."
                     )
                     return table
                 path = f"outputs.{name}"
@@ -66,24 +81,36 @@ def output_table(workflow: Workflow, limit: int = 100) -> Table:
                     if key == path or key.startswith(path + ".")
                     for index in (value if isinstance(value, list) else [value])
                 ]
+                display: Text | Pretty
                 if name in archives:
-                    value_text = "array archive (use export-array-output)"
+                    display = Text("array archive (use export-array-output)")
                 elif not indices or not all(workflow.get_parameter_set_statuses(indices)):
-                    value_text = "<unset>"
+                    display = Text("<unset>")
                 else:
-                    value_text = format_output(iteration.get(path, raise_on_unset=True))
+                    value = iteration.get(path, raise_on_unset=True)
+                    try:
+                        value = get_in_container(value, nested_path, cast_indices=True)
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        display = Text("<missing path>")
+                    else:
+                        display = _display_value(value, full)
                 table.add_row(
-                    *map(
-                        Text,
-                        (
-                            task.name,
-                            str(element.index),
-                            str(iteration.index),
-                            name,
-                            value_text,
-                        ),
-                    )
+                    Text(task.name),
+                    Text(str(element.index)),
+                    Text(str(iteration.index)),
+                    Text(output_name if output_name is not None else name),
+                    display,
                 )
     if table.row_count == 0:
-        table.caption = "No output parameters."
+        table.caption = (
+            Text(f"No output parameter named {output_name!r}.")
+            if output_name is not None
+            else "No output parameters."
+        )
     return table
+
+
+def _display_value(value: Any, full: bool) -> Text | Pretty:
+    if not full:
+        return Text(format_output(value))
+    return Text(value) if isinstance(value, str) else Pretty(value)

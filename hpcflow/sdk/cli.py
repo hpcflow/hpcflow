@@ -979,6 +979,36 @@ def _make_workflow_CLI(app: BaseApp):
             **{name: value for name, value in options.items() if value is not None},
         )
 
+    @workflow.command(name="show-outputs")
+    @click.option(
+        "--output", "output_name", help="Select an output name or dot-delimited path."
+    )
+    @click.option(
+        "--full", is_flag=True, help="Expand selected values instead of previewing them."
+    )
+    @click.option(
+        "--limit",
+        type=click.IntRange(min=1),
+        default=100,
+        show_default=True,
+        help="Maximum number of matching rows.",
+    )
+    @_pass_workflow
+    def show_outputs(
+        wf: Workflow, output_name: str | None, full: bool, limit: int
+    ) -> None:
+        """Show saved output parameters without querying the scheduler."""
+        from rich.console import Console
+        from hpcflow.sdk.monitoring.outputs import output_table
+
+        if full and output_name is None:
+            raise click.UsageError("--full requires --output.")
+        try:
+            table = output_table(wf, limit=limit, output_name=output_name, full=full)
+        except (OSError, ValueError) as error:
+            raise click.ClickException(str(error)) from error
+        Console().print(table)
+
     @workflow.command(name="show-env-versions")
     @click.option(
         "--sub", "submission_idx", type=click.IntRange(min=0), help="Submission index."
@@ -1543,18 +1573,6 @@ def _make_show_CLI(app: BaseApp):
         expose_value=False,
         callback=show_legend_callback,
     )
-    @click.option(
-        "--outputs",
-        is_flag=True,
-        help="Show saved output parameters of one workflow; no scheduler query.",
-    )
-    @click.option(
-        "--output-limit",
-        type=click.IntRange(min=1),
-        default=100,
-        show_default=True,
-        help="Maximum rows in the --outputs table.",
-    )
     def show(
         workflow_ref,
         latest_submission: bool,
@@ -1574,8 +1592,6 @@ def _make_show_CLI(app: BaseApp):
         status: bool,
         include_missing: bool,
         view: str | None,
-        outputs: bool,
-        output_limit: int,
     ):
         """Show active and recent submissions for WORKFLOW_REF (ID, name, or path).
 
@@ -1588,31 +1604,6 @@ def _make_show_CLI(app: BaseApp):
             if workflow_ref is not None:
                 raise click.UsageError("Specify WORKFLOW_REF or -1, not both.")
             workflow_ref = "-1"
-        if outputs:
-            if workflow_ref is None:
-                raise click.UsageError(
-                    "Specify a workflow reference or -1 with --outputs."
-                )
-            if (
-                list_only
-                or use_cache
-                or columns is not None
-                or template_names
-                or view
-                or full
-            ):
-                raise click.UsageError(
-                    "--outputs cannot be combined with status view, list, cache, or column options."
-                )
-            from rich.console import Console
-            from hpcflow.sdk.monitoring.outputs import output_table
-
-            try:
-                path = app._resolve_workflow_reference(str(workflow_ref), ref_type)
-                Console().print(output_table(app.Workflow(path), limit=output_limit))
-            except (OSError, ValueError) as error:
-                raise click.ClickException(str(error)) from error
-            return
         try:
             resolve_view(
                 view,
