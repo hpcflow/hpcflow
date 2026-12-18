@@ -280,7 +280,7 @@ plan, name, and provisioning method as setup starts applying it. Use `--show-log
 to stream the log to stderr instead of showing the spinner. Use `--json` for a
 machine-readable summary on stdout; the log path is reported on stderr.
 
-Python checks default to 60 seconds. If verification times out, retry with a longer
+Python checks default to 120 seconds. If verification times out, retry with a longer
 limit, for example
 `matflow setup manchester-CSF3 --timeout 120 --show-log`. Both `setup` and
 `env provision` accept `--timeout` in seconds. The limit applies
@@ -808,6 +808,35 @@ Refreshing Git details is an observation, not another installation verification.
 Source paths remain mutable; dirty/untracked file content is not archived, and
 changes after submission can still affect execution. These records do not freeze
 source code or make a local editable installation portable.
+
+### Runtime Python inventories
+
+Opt in when creating a submission with
+`workflow.add_submission(record_environment_versions=True)` or
+`workflow add-submission --record-environment-versions`. Both `go` and
+`demo-workflow go` also accept `--record-environment-versions`. At jobscript start,
+each referenced environment with a `python_script` executable is probed once
+using that executable after its setup commands. A single internal app command
+runs the probes in separate shell processes so setup does not change the
+jobscript's environment.
+The inventory includes the interpreter path and version,
+HPCFlow/MatFlow distribution versions when installed, and installed Python
+distributions. Each probe has up to 120 seconds, including environment setup.
+Failures and timeouts are recorded as unavailable and do not stop the workflow.
+
+Only the saved inventory JSON files remain in `environment_versions` after
+capture; the probe scripts and raw results are temporary. Inventories are
+content-addressed and stored once per submission; jobscript
+metadata associates each observation with its environment. Read them through
+`workflow.submissions[index].environment_versions`, which returns distinct
+`records` and `jobscripts` references. Ordinary submissions do not perform
+probes or create inventory records.
+
+For an array jobscript, only array task 1 samples the environments, so array
+size does not multiply probes or records. This is a sample from that task, not
+proof that every array task or compute node has identical software. The feature
+currently supports Bash, Windows PowerShell 5.1, and PowerShell 7 jobscript
+shells, and requires a Python executable that accepts a script path.
 
 ### Using the existing demo test in CI
 

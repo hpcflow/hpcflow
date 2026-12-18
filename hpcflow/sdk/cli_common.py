@@ -226,6 +226,12 @@ check_envs_option = click.option(
     ),
 )
 #: Standard option
+record_environment_versions_option = click.option(
+    "--record-environment-versions",
+    is_flag=True,
+    help="Capture Python package inventories once per jobscript at execution time.",
+)
+#: Standard option
 delete_option = click.option(
     "--delete",
     help=(
@@ -576,6 +582,7 @@ _add_doc_from_help(
     follow_option,
     delete_option,
     check_envs_option,
+    record_environment_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,

@@ -4,6 +4,7 @@ A collection of submissions to a scheduler, generated from a workflow.
 
 from __future__ import annotations
 from collections import defaultdict
+import json
 import shutil
 import copy
 from datetime import datetime, timezone
@@ -127,6 +128,7 @@ class Submission(JSONLike):
         JS_parallelism: bool | Literal["direct", "scheduled"] | None = None,
         environments: EnvironmentsList | None = None,
         timeit: bool = False,
+        record_environment_versions: bool = False,
     ):
         self._index = index
         self._jobscripts = jobscripts
@@ -136,6 +138,7 @@ class Submission(JSONLike):
         self._JS_parallelism = JS_parallelism
         self._environments = environments  # assigned by _set_environments
         self._timeit = timeit
+        self._record_environment_versions = record_environment_versions
 
         self._submission_parts_lst: list[SubmissionPart] | None = (
             None  # assigned on first access
@@ -274,6 +277,37 @@ class Submission(JSONLike):
         are included.
         """
         return self._timeit
+
+    @property
+    def record_environment_versions(self) -> bool:
+        """Whether to capture Python package inventories at jobscript start."""
+        return self._record_environment_versions
+
+    @property
+    def environment_versions_path(self) -> Path:
+        """Directory for content-addressed runtime Python environment inventories."""
+        return self.path / "environment_versions"
+
+    @property
+    def environment_versions(self) -> dict[str, Any]:
+        """Deduplicated runtime inventories and the jobscripts that observed them."""
+        records: dict[str, Any] = {}
+        jobscripts: dict[int, dict[str, dict[str, Any]]] = {}
+        for jobscript in self.jobscripts:
+            observations = jobscript.runtime_environment_versions
+            if not observations:
+                continue
+            jobscripts[jobscript.index] = observations
+            for observation in observations.values():
+                fingerprint = observation.get("fingerprint")
+                if fingerprint is None:
+                    continue
+                record_path = self.environment_versions_path / f"{fingerprint}.json"
+                if fingerprint not in records:
+                    records[fingerprint] = json.loads(
+                        record_path.read_text(encoding="utf-8")
+                    )
+        return {"records": records, "jobscripts": jobscripts}
 
     @property
     def environments(self) -> EnvironmentsList:

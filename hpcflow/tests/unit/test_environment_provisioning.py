@@ -6,6 +6,7 @@ from io import BytesIO, StringIO
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,8 @@ from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
+from hpcflow.sdk.submission import environment_versions
+from hpcflow.sdk.utils.envs import get_env_py_exe, get_python_executables
 
 
 @pytest.fixture(autouse=True)
@@ -538,14 +541,190 @@ def test_provisioned_python_script_matches_multicore_submission(
     template = hf.WorkflowTemplate(
         name="multicore_python", tasks=[task], resources={"any": {"num_cores": 8}}
     )
-    workflow = hf.Workflow.from_template(template, path=tmp_path)
-    workflow.add_submission()
+    workflow = hf.Workflow.from_template(template, path=tmp_path, store="json")
+    submission = workflow.add_submission()
+    assert submission is not None
+    submission.jobscripts[0]._set_shell_idx(0)
+    script_path = submission.jobscripts[0].write_jobscript()
+    script = script_path.read_text(encoding="utf-8")
+    assert "record-python-environments" not in script
+    assert not submission.environment_versions_path.exists()
 
     executables = hf.envs.get(name="provision_test_env").executables
-    script = executables.get("python_script")
-    (serial,) = script.filter_instances(num_cores=1)
-    assert script.filter_instances(num_cores=8) == [serial]
+    python_script = executables.get("python_script")
+    (serial,) = python_script.filter_instances(num_cores=1)
+    assert python_script.filter_instances(num_cores=8) == [serial]
     assert not executables.get("repl").filter_instances(num_cores=8)
+
+
+@pytest.mark.parametrize(
+    ("shell_name", "shell_executable", "store"),
+    [
+        ("powershell", "powershell.exe", "zarr"),
+        ("powershell", "pwsh.exe", "json"),
+    ]
+    if os.name == "nt"
+    else [("bash", "bash", "zarr"), ("bash", "bash", "json")],
+)
+def test_jobscript_records_runtime_python_inventory(
+    tmp_path: Path, shell_name: str, shell_executable: str, store: str
+) -> None:
+    executable = shutil.which(shell_executable)
+    if executable is None:
+        pytest.skip(f"{shell_executable} is not installed")
+    powershell = shell_name == "powershell"
+    specifiers = {"version": "3.1.0"}
+    noisy_setup = "Write-Output 'setup output'" if powershell else "echo 'setup output'"
+    failing_setup = (
+        "throw 'test setup failed'" if powershell else "echo 'test setup failed' >&2; exit 1"
+    )
+    setups = {
+        "working_env": noisy_setup,
+        "failing_env": failing_setup,
+        "other_env": noisy_setup,
+    }
+    for name, setup in setups.items():
+        hf.save_env(
+            hf.Environment(
+                name=name,
+                specifiers=specifiers,
+                setup=setup,
+                executables=get_python_executables(
+                    hf, get_env_py_exe("powershell" if powershell else "bash")
+                ),
+            )
+        )
+    hf._load_template_components("environments")
+    task = hf.Task(
+        schema=hf.TaskSchema(
+            objective="inventory_capture",
+            actions=[
+                hf.Action(
+                    environments=[hf.ActionEnvironment(environment=name)],
+                    commands=[hf.Command(command="<<executable:python_script>>")],
+                )
+                for name in setups
+            ],
+        ),
+    )
+    workflow_root = tmp_path / "workflow files"
+    workflow_root.mkdir()
+    workflow = hf.Workflow.from_template(
+        hf.WorkflowTemplate(
+            name="inventory_capture",
+            tasks=[task],
+            resources={
+                "any": {"shell": shell_name, "shell_args": {"executable": executable}}
+            },
+        ),
+        path=workflow_root,
+        store=store,
+    )
+    submission = workflow.add_submission(record_environment_versions=True)
+    assert submission is not None
+    (jobscript,) = submission.jobscripts
+    jobscript._set_shell_idx(0)
+    script = jobscript.write_jobscript().read_text(encoding="utf-8")
+    capture_line = (
+        'wkflow_app internal workflow "$WK_PATH_ARG" '
+        'record-python-environments "$SUB_IDX" "$JS_IDX"'
+    )
+    assert [
+        line for line in script.splitlines() if "record-python-environments" in line
+    ] == [capture_line]
+    assert list(submission.environment_versions_path.iterdir()) == []
+    shell = jobscript.shell
+    functions = shell.JS_FUNCS.format(
+        workflow_app_alias=jobscript.workflow_app_alias,
+        env_setup="",
+        app_invoc=get_env_py_exe("powershell" if powershell else "bash") + " -m hpcflow.cli",
+        app_caps="HPCFLOW",
+        config_dir=hf.config.config_directory,
+        config_invoc_key=hf.config.config_key,
+    )
+    header = (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$env:HPCFLOW_LOG_PATH = ' '\n"
+        "$WK_PATH_ARG = (Get-Location).Path\n"
+        "$SUB_IDX = 0\n"
+        "$JS_IDX = 0\n"
+        if powershell
+        else "set -e\nHPCFLOW_LOG_PATH=' '\nWK_PATH_ARG=\"$PWD\"\nSUB_IDX=0\nJS_IDX=0\n"
+    )
+    launcher = tmp_path / ("test-capture" + shell.JS_EXT)
+    launcher.write_text(
+        header + functions + capture_line + "\necho 'Continued after capture'\n",
+        encoding="utf-8-sig" if powershell else "utf-8",
+        newline="\n",
+    )
+    result = subprocess.run(
+        shell.get_command_file_launch_command(str(launcher)),
+        cwd=workflow.path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "Continued after capture" in result.stdout
+    persisted = hf.Workflow(workflow.path).submissions[0].environment_versions
+    observations = {item["name"]: item for item in persisted["jobscripts"][0].values()}
+    assert observations.keys() == setups.keys()
+    working = observations["working_env"]
+    assert working["specifiers"] == specifiers
+    assert working["status"] == "captured", working
+    fingerprint = working["fingerprint"]
+    assert observations["other_env"]["fingerprint"] == fingerprint
+    assert set(persisted["records"]) == {fingerprint}
+    inventory = persisted["records"][fingerprint]
+    assert inventory["python_version"] == sys.version.split()[0]
+    assert list(submission.environment_versions_path.iterdir()) == [
+        submission.environment_versions_path / f"{fingerprint}.json"
+    ]
+    failed = observations["failing_env"]
+    assert failed["status"] == "unavailable"
+    assert "test setup failed" in failed["error"]
+
+
+def test_runtime_inventory_timeout_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python = get_env_py_exe("powershell" if os.name == "nt" else "bash")
+    hf.save_env(
+        hf.Environment(
+            name="slow_probe",
+            setup=f'{python} -c "import time; time.sleep(30)"',
+            executables=get_python_executables(hf, python),
+        )
+    )
+    hf._load_template_components("environments")
+    task = hf.Task(
+        schema=hf.TaskSchema(
+            objective="inventory_timeout",
+            actions=[
+                hf.Action(
+                    environments=[hf.ActionEnvironment(environment="slow_probe")],
+                    commands=[hf.Command(command="<<executable:python_script>>")],
+                )
+            ],
+        )
+    )
+    workflow = hf.Workflow.from_template(
+        hf.WorkflowTemplate(name="inventory_timeout", tasks=[task]),
+        path=tmp_path,
+        store="json",
+    )
+    submission = workflow.add_submission(record_environment_versions=True)
+    assert submission is not None
+    monkeypatch.setattr(environment_versions, "DEFAULT_PYTHON_CHECK_TIMEOUT", 2)
+
+    workflow._record_python_environments(0, 0)
+
+    persisted = hf.Workflow(workflow.path).submissions[0].environment_versions
+    (observation,) = persisted["jobscripts"][0].values()
+    assert observation["status"] == "unavailable"
+    assert observation["error"] == "Python inventory probe timed out after 2 seconds."
+    assert persisted["records"] == {}
+    assert list(submission.environment_versions_path.iterdir()) == []
 
 
 def test_unknown_prefix_is_never_removed(manifest, tmp_path, installation):
@@ -752,10 +931,10 @@ def test_cli_site_setup_retries_python_verification_with_longer_timeout(
     initial = runner.invoke(cli, args)
     assert initial.exit_code == 0, initial.output
     first = json.loads(initial.stdout)["environments"][0]
-    assert probe.call_args.kwargs["timeout"] == 60
+    assert probe.call_args.kwargs["timeout"] == 120
 
     def slow_probe(*args: object, timeout: float, **kwargs: object) -> None:
-        if timeout < 90:
+        if timeout < 150:
             raise PythonEnvironmentCheckError("Python environment check timed out")
 
     probe.side_effect = slow_probe
@@ -763,12 +942,12 @@ def test_cli_site_setup_retries_python_verification_with_longer_timeout(
     assert failed.exit_code == 1, failed.output
     assert "Python environment check timed out" in failed.stderr
 
-    retried = runner.invoke(cli, [*args, "--timeout", "120"])
+    retried = runner.invoke(cli, [*args, "--timeout", "180"])
     assert retried.exit_code == 0, retried.output
     resumed = json.loads(retried.stdout)["environments"][0]
     assert resumed["status"] == "reused"
     assert resumed["fingerprint"] == first["fingerprint"]
-    assert probe.call_args.kwargs["timeout"] == 120
+    assert probe.call_args.kwargs["timeout"] == 180
 
 
 @pytest.mark.parametrize("show_log", [False, True])

@@ -47,6 +47,7 @@ from hpcflow.sdk.cli_common import (
     follow_option,
     delete_option,
     check_envs_option,
+    record_environment_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -300,6 +301,7 @@ def _make_API_CLI(app: BaseApp):
     @cancel_opt
     @submit_status_opt
     @submit_quiet_opt
+    @record_environment_versions_option
     @timeit_exec_opt
     @modify_js_opt
     def make_and_submit_workflow(
@@ -333,6 +335,7 @@ def _make_API_CLI(app: BaseApp):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        record_environment_versions: bool = False,
     ):
         """Generate and submit a new {app_name} workflow.
 
@@ -373,6 +376,7 @@ def _make_API_CLI(app: BaseApp):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_environment_versions=record_environment_versions,
         )
         if print_idx:
             assert isinstance(out, tuple)
@@ -738,6 +742,7 @@ def _make_workflow_CLI(app: BaseApp):
     @min_jobscripts_opt
     @submit_status_opt
     @timeit_exec_opt
+    @record_environment_versions_option
     @_pass_workflow
     def add_submission(
         wf: Workflow,
@@ -747,6 +752,7 @@ def _make_workflow_CLI(app: BaseApp):
         min_jobscripts=True,
         status=True,
         timeit=False,
+        record_environment_versions=False,
     ):
         """Add a new submission to the workflow, but do not submit."""
         wf.add_submission(
@@ -756,6 +762,7 @@ def _make_workflow_CLI(app: BaseApp):
             min_jobscripts=min_jobscripts,
             status=status,
             timeit=timeit,
+            record_environment_versions=record_environment_versions,
         )
 
     @workflow.command(name="wait")
@@ -1265,6 +1272,23 @@ def _make_internal_CLI(app: BaseApp):
             submission_idx=submission_idx,
             jobscript_idx=jobscript_idx,
         )
+
+    @workflow.command(name="record-python-environments")
+    @_pass_workflow
+    @click.argument("submission_idx", type=click.INT)
+    @click.argument("jobscript_idx", type=click.INT)
+    def record_python_environments(
+        wf: Workflow,
+        submission_idx: int,
+        jobscript_idx: int,
+    ) -> None:
+        """Capture and save Python inventories for a jobscript."""
+        try:
+            wf._record_python_environments(submission_idx, jobscript_idx)
+        except OSError as exc:
+            click.echo(
+                f"Warning: failed to save runtime Python inventory: {exc}", err=True
+            )
 
     @workflow.command()
     @_pass_workflow

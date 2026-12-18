@@ -277,6 +277,7 @@ if TYPE_CHECKING:
             status: bool = True,
             quiet: bool = False,
             timeit: bool = False,
+            record_environment_versions: bool = False,
             follow: bool = False,
             delete: bool = False,
             check_envs: bool = False,
@@ -317,6 +318,7 @@ if TYPE_CHECKING:
             follow: bool = False,
             delete: bool = False,
             check_envs: bool = False,
+            record_environment_versions: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _SubmitWorkflow(Protocol):
@@ -1647,6 +1649,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_environment_versions
+            Capture Python package inventories once per jobscript at execution time.
 
         Returns
         -------
@@ -1747,6 +1751,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_environment_versions
+            Capture Python package inventories once per jobscript at execution time.
 
         Returns
         -------
@@ -3240,6 +3246,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_environment_versions: bool = False,
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
@@ -3346,6 +3353,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_environment_versions
+            Capture Python package inventories once per jobscript at execution time.
 
         Returns
         -------
@@ -3391,6 +3400,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_environment_versions=record_environment_versions,
         )
         if return_idx:
             return (wk, submitted_js)
@@ -3569,6 +3579,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        record_environment_versions: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3712,6 +3723,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_environment_versions=record_environment_versions,
         )
         if return_idx:
             return (wk, submitted_js)

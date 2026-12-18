@@ -4334,6 +4334,7 @@ class Workflow(AppAware):
         tasks: Sequence[int] | None = None,
         quiet: bool = False,
         timeit: bool = False,
+        record_environment_versions: bool = False,
         check_envs: bool = False,
         follow: bool = False,
     ) -> tuple[Sequence[SubmissionFailure], Mapping[int, Sequence[int]]]:
@@ -4365,6 +4366,9 @@ class Workflow(AppAware):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_environment_versions
+            Capture Python package inventories once per jobscript when this method
+            creates a new submission.
         """
 
         # generate a new submission if there are no pending submissions:
@@ -4378,6 +4382,7 @@ class Workflow(AppAware):
                     min_jobscripts=min_jobscripts,
                     status=status,
                     timeit=timeit,
+                    record_environment_versions=record_environment_versions,
                 )
             ):
                 if status:
@@ -4443,6 +4448,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_environment_versions: bool = False,
         check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
@@ -4465,6 +4471,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_environment_versions: bool = False,
         check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
@@ -4486,6 +4493,7 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_environment_versions: bool = False,
         check_envs: bool = False,
         follow: bool = False,
         delete: bool = False,
@@ -4549,6 +4557,9 @@ class Workflow(AppAware):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_environment_versions
+            Capture Python package inventories once per jobscript when this method
+            creates a new submission.
         """
 
         # Type hint for mypy
@@ -4578,6 +4589,7 @@ class Workflow(AppAware):
                     tasks=tasks,
                     quiet=quiet,
                     timeit=timeit,
+                    record_environment_versions=record_environment_versions,
                     follow=follow,
                     check_envs=check_envs,
                 )
@@ -5011,6 +5023,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: bool = True,
         timeit: bool = False,
+        record_environment_versions: bool = False,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5035,7 +5048,13 @@ class Workflow(AppAware):
         )
         with status_context as status_, self._store.cached_load(), self.batch_update():
             return self._add_submission(
-                tasks, JS_parallelism, force_array, min_jobscripts, status_, timeit
+                tasks,
+                JS_parallelism,
+                force_array,
+                min_jobscripts,
+                status_,
+                timeit,
+                record_environment_versions,
             )
 
     @TimeIt.decorator
@@ -5048,6 +5067,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: Status | None = None,
         timeit: bool = False,
+        record_environment_versions: bool = False,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5083,6 +5103,7 @@ class Workflow(AppAware):
                 ),
                 JS_parallelism=JS_parallelism,
                 timeit=timeit,
+                record_environment_versions=record_environment_versions,
             )
             if status:
                 status.update("Adding new submission: setting environments...")
@@ -5114,6 +5135,8 @@ class Workflow(AppAware):
         sub_obj.js_run_ids_path.mkdir(exist_ok=True)
         sub_obj.scripts_path.mkdir(exist_ok=True)
         sub_obj.commands_path.mkdir(exist_ok=True)
+        if sub_obj.record_environment_versions:
+            sub_obj.environment_versions_path.mkdir(exist_ok=True)
 
         if sub_obj.needs_app_log_dir:
             sub_obj.app_log_path.mkdir(exist_ok=True)
@@ -5355,6 +5378,13 @@ class Workflow(AppAware):
                 submission_jobscripts[new_js_idx] = js_i
 
         return submission_jobscripts, all_element_deps
+
+    @load_workflow_config
+    def _record_python_environments(self, submission_idx: int, jobscript_idx: int) -> None:
+        from ..submission.environment_versions import record_python_environments
+
+        jobscript = self.submissions[submission_idx].jobscripts[jobscript_idx]
+        record_python_environments(jobscript)
 
     @staticmethod
     def _timeit_run_end(

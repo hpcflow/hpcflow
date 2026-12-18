@@ -545,3 +545,35 @@ def test_cli_go_check_envs(demo: bool, option: list[str]) -> None:
     result = CliRunner().invoke(command, ["workflow.yaml", *option])
     assert result.exit_code == 0, result.output
     assert submit.call_args.kwargs["check_envs"] == bool(option)
+
+
+@pytest.mark.parametrize("option", [[], ["--record-environment-versions"]])
+def test_cli_go_record_environment_versions(option: list[str]) -> None:
+    app = Mock(wraps=hf)
+    command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+    submit = app.make_and_submit_workflow = Mock()
+
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["record_environment_versions"] == bool(option)
+
+
+@pytest.mark.parametrize("option", [[], ["--record-environment-versions"]])
+def test_cli_demo_go_record_environment_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: list[str]
+) -> None:
+    launch = Mock(return_value=[0])
+    monkeypatch.setattr(hf.Submission, "submit", launch)
+    command = get_demo_workflow_CLI(hf).commands["go"]
+
+    result = CliRunner().invoke(
+        command, ["workflow_1", "--path", str(tmp_path), "--no-status", *option]
+    )
+
+    assert result.exit_code == 0, result.output or str(result.exception)
+    launch.assert_called_once()
+    (workflow_path,) = tmp_path.iterdir()
+    (submission,) = hf.Workflow(workflow_path).submissions
+    assert submission.record_environment_versions is bool(option)
+    assert submission.environment_versions_path.is_dir() is bool(option)

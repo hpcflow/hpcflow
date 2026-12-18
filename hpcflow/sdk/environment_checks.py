@@ -13,11 +13,9 @@ import subprocess
 import tempfile
 from typing import TYPE_CHECKING
 
-import psutil
-
 from hpcflow import __version__ as engine_version
 from hpcflow.sdk.submission.shells import get_shell
-from hpcflow.sdk.utils.envs import environment_shell_script
+from hpcflow.sdk.utils.envs import environment_shell_script, run_environment_probe
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -25,7 +23,7 @@ if TYPE_CHECKING:
     from hpcflow.sdk.core.environment import Environment
 
 
-DEFAULT_PYTHON_CHECK_TIMEOUT = 60
+DEFAULT_PYTHON_CHECK_TIMEOUT = 120
 
 
 class PythonEnvironmentCheckError(RuntimeError):
@@ -52,43 +50,6 @@ def validate_python_check_timeout(timeout: float) -> None:
 
 def _quote(value: str, shell: str) -> str:
     return shlex.quote(value) if shell == "bash" else "'" + value.replace("'", "''") + "'"
-
-
-def _run(
-    command: list[str], directory: Path, environment: dict[str, str], timeout: float
-) -> tuple[int, str]:
-    with subprocess.Popen(
-        command,
-        cwd=directory,
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    ) as process:
-        try:
-            _, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            # Terminate the probe as well as its shell before deleting temporary files.
-            try:
-                descendants = psutil.Process(process.pid).children(recursive=True)
-            except psutil.NoSuchProcess:
-                descendants = []
-            for child in reversed(descendants):
-                try:
-                    child.kill()
-                except psutil.NoSuchProcess:
-                    pass
-            process.kill()
-            process.communicate()
-            raise PythonEnvironmentCheckError(
-                f"Python environment check timed out after {timeout:g} seconds. "
-                "Check the environment's setup commands or increase --timeout."
-            ) from None
-        assert process.returncode is not None
-        return process.returncode, stderr
 
 
 def check_python_environment(
@@ -233,12 +194,17 @@ def check_python_environment(
         launcher = directory / ("check" + shell_interface.JS_EXT)
         launcher.write_text(contents, encoding="utf-8")
         try:
-            returncode, stderr = _run(
+            returncode, stderr = run_environment_probe(
                 shell_interface.get_command_file_launch_command(str(launcher)),
                 directory,
                 process_environment,
                 timeout,
             )
+        except subprocess.TimeoutExpired:
+            raise PythonEnvironmentCheckError(
+                f"Python environment check timed out after {timeout:g} seconds. "
+                "Check the environment's setup commands or increase --timeout."
+            ) from None
         except OSError as exc:
             raise PythonEnvironmentCheckError(
                 f"Could not start shell {shell_name!r}: {exc}. Check shells.{shell_name}.defaults."

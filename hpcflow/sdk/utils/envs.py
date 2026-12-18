@@ -11,6 +11,8 @@ import sys
 import tempfile
 from typing import TYPE_CHECKING
 
+import psutil
+
 from hpcflow.sdk.submission.shells import get_shell
 
 if TYPE_CHECKING:
@@ -77,6 +79,38 @@ def environment_shell_script(shell: str, setup: Sequence[str], command: str) -> 
             )
         )
     raise ValueError("Environment setup supports local Bash and PowerShell only.")
+
+
+def run_environment_probe(
+    command: list[str], directory: str | Path, environment: dict[str, str], timeout: float
+) -> tuple[int, str]:
+    """Run an environment probe with a deadline and capture its stderr."""
+    # A file, rather than a pipe, lets us finish even if a descendant retains stderr.
+    with tempfile.TemporaryFile() as stderr, subprocess.Popen(
+        command,
+        cwd=directory,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=stderr,
+    ) as process:
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                descendants = psutil.Process(process.pid).children(recursive=True)
+            except psutil.NoSuchProcess:
+                descendants = []
+            process.kill()
+            for child in reversed(descendants):
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            process.wait()
+            raise
+        stderr.seek(0)
+        return returncode, stderr.read().decode("utf-8", errors="replace")
 
 
 def environment_shell_setup(shell: str, setup: Sequence[str]) -> str:
