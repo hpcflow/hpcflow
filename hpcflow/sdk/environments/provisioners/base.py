@@ -15,12 +15,13 @@ import subprocess
 import tempfile
 import threading
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence, cast
+import warnings
 
 from hpcflow.sdk.submission.shells import get_shell
 from hpcflow.sdk.utils.envs import environment_shell_script, run_environment_probe
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from typing import IO
 
     from hpcflow.sdk.app import BaseApp
@@ -146,8 +147,40 @@ def _run_check_command(
     if validator_name is None:
         return {"command": argv, "status": "passed"}
     return validate_check_output(
-        app, argv, validator_name, stdout, environment.specifiers
+        app,
+        argv,
+        validator_name,
+        stdout,
+        environment.specifiers,
+        environment_name=environment.name,
     )
+
+
+_validation_warning_names: ContextVar[frozenset[str]] = ContextVar(
+    "_validation_warning_names", default=frozenset()
+)
+_validation_warnings: ContextVar[list[str] | None] = ContextVar(
+    "_validation_warnings", default=None
+)
+
+
+@contextmanager
+def validation_failures_as_warnings(names: Iterable[str]) -> Iterator[list[str]]:
+    """Report check-output validator failures of the named environments as warnings.
+
+    Failed commands and other check errors still raise. The yielded list collects the
+    warning messages issued within the context.
+    """
+    collected: list[str] = []
+    names_token = _validation_warning_names.set(
+        _validation_warning_names.get() | frozenset(names)
+    )
+    warnings_token = _validation_warnings.set(collected)
+    try:
+        yield collected
+    finally:
+        _validation_warnings.reset(warnings_token)
+        _validation_warning_names.reset(names_token)
 
 
 def validate_check_output(
@@ -156,6 +189,8 @@ def validate_check_output(
     validator_name: str,
     stdout: str,
     specifiers: Mapping[str, str],
+    *,
+    environment_name: str | None = None,
 ) -> dict[str, Any]:
     """Validate successful command output with an application-registered checker."""
     validator: Callable[[str, Mapping[str, str]], Mapping[str, Any]] = (
@@ -164,9 +199,26 @@ def validate_check_output(
     try:
         result = validator(stdout, specifiers)
     except Exception as error:
-        raise ProvisioningError(
-            f"Check command {argv!r} failed validation ({validator_name}): {error}"
-        ) from error
+        message = f"Check command {argv!r} failed validation ({validator_name}): {error}"
+        accepted = {
+            app.canonical_environment_name(name)
+            for name in _validation_warning_names.get()
+        }
+        if (
+            environment_name is None
+            or app.canonical_environment_name(environment_name) not in accepted
+        ):
+            raise ProvisioningError(message) from error
+        message = f"Environment {environment_name!r}: {message}"
+        warnings.warn(message, ProvisioningWarning, stacklevel=2)
+        if (collected := _validation_warnings.get()) is not None:
+            collected.append(message)
+        return {
+            "command": argv,
+            "validator": validator_name,
+            "status": "warning",
+            "warning": message,
+        }
     return {
         "command": argv,
         "validator": validator_name,
@@ -271,6 +323,10 @@ def log_provisioning_output(*messages: str) -> None:
 
 class ProvisioningError(RuntimeError):
     """An implementation cannot be planned, installed, verified or registered."""
+
+
+class ProvisioningWarning(UserWarning):
+    """An environment check failure was accepted as a warning."""
 
 
 @dataclass

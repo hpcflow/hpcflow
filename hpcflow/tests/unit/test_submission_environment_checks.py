@@ -171,7 +171,7 @@ def test_workflow_preflight_finishes_before_any_submission(
     workflow.add_submission()
     events = []
 
-    def check(self, quiet=False):
+    def check(self, quiet=False, warn_on_validation_failure=()):
         events.append(("check", self.index))
         if self.index == 1 and broken:
             raise checks.EnvironmentCheckError("broken second environment")

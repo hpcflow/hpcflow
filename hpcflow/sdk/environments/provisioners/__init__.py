@@ -1,6 +1,12 @@
 """Extensible environment provisioning strategies."""
 
-from .base import EnvironmentProvisioner, InstallResult, ProvisioningError
+from .base import (
+    EnvironmentProvisioner,
+    InstallResult,
+    ProvisioningError,
+    ProvisioningWarning,
+    validation_failures_as_warnings,
+)
 from .uv import UVProvisioner
 from .micromamba import MicromambaProvisioner
 from .docker import DockerProvisioner
@@ -11,6 +17,8 @@ __all__ = [
     "EnvironmentProvisioner",
     "InstallResult",
     "ProvisioningError",
+    "ProvisioningWarning",
+    "validation_failures_as_warnings",
     "UVProvisioner",
     "MicromambaProvisioner",
     "DockerProvisioner",

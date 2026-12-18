@@ -26,6 +26,7 @@ from hpcflow.sdk.cli_common import (
     follow_option,
     delete_option,
     check_envs_option,
+    warn_on_validation_failure_option,
     record_environment_versions_option,
     add_to_known_opt,
     print_idx_opt,
@@ -212,6 +213,7 @@ def get_demo_workflow_CLI(app: BaseApp):
     @follow_option
     @delete_option
     @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -252,10 +254,13 @@ def get_demo_workflow_CLI(app: BaseApp):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: tuple[str, ...] = (),
         record_environment_versions: bool = False,
     ):
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        if warn_on_validation_failure and not check_envs:
+            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
         out = app.make_and_submit_demo_workflow(
             workflow_name=workflow_name,
             template_format=format,
@@ -278,6 +283,7 @@ def get_demo_workflow_CLI(app: BaseApp):
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,

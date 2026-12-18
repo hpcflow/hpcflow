@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import warnings
 
 from hpcflow.sdk.environment_checks import check_python_environment
+from .provisioners.base import validation_failures_as_warnings
 from .provisioners.registry import create_implementation
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ def check_environment(app: BaseApp, environment: Environment) -> dict[str, Any]:
     try:
         installation = (environment.provisioning or {}).get("installation", {})
         verification = None
+        validation_warnings: list[str] = []
         if installation.get("method"):
             provider = create_implementation(
                 app,
@@ -48,7 +50,8 @@ def check_environment(app: BaseApp, environment: Environment) -> dict[str, Any]:
                     "Provision the environment again and create a new submission "
                     "to replace its saved environment snapshot."
                 )
-            verification = provider.check(environment)
+            with validation_failures_as_warnings(()) as validation_warnings:
+                verification = provider.check(environment)
         if verification is None and any(
             executable.label == "python_script" for executable in environment.executables
         ):
@@ -60,7 +63,11 @@ def check_environment(app: BaseApp, environment: Environment) -> dict[str, Any]:
                 )
             )
         if verification is not None:
-            report.update(status="passed", verification=verification)
+            report.update(
+                status="warning" if validation_warnings else "passed",
+                verification=verification,
+                **({"warnings": validation_warnings} if validation_warnings else {}),
+            )
         elif not environment.executables and not environment.setup:
             report.update(
                 status="not-required", reason="No environment setup or executables."

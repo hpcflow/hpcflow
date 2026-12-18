@@ -4336,6 +4336,7 @@ class Workflow(AppAware):
         timeit: bool = False,
         record_environment_versions: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
     ) -> tuple[Sequence[SubmissionFailure], Mapping[int, Sequence[int]]]:
         """Submit outstanding EARs for execution.
@@ -4360,6 +4361,9 @@ class Workflow(AppAware):
         check_envs
             Run available environment checks locally before launching any jobs.
             Report unsupported environments. No installations or image pulls are made.
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Require direct schedulers for all outstanding jobscripts before submission.
         timeit: bool
@@ -4408,7 +4412,9 @@ class Workflow(AppAware):
 
         if check_envs:
             for sub in pending:
-                sub.check_environments(quiet=quiet)
+                sub.check_environments(
+                    quiet=quiet, warn_on_validation_failure=warn_on_validation_failure
+                )
 
         # submit all pending submissions:
         exceptions: list[SubmissionFailure] = []
@@ -4450,6 +4456,7 @@ class Workflow(AppAware):
         timeit: bool = False,
         record_environment_versions: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]]: ...
@@ -4473,6 +4480,7 @@ class Workflow(AppAware):
         timeit: bool = False,
         record_environment_versions: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> None: ...
@@ -4495,6 +4503,7 @@ class Workflow(AppAware):
         timeit: bool = False,
         record_environment_versions: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]] | None:
@@ -4527,6 +4536,9 @@ class Workflow(AppAware):
         check_envs
             Run available environment checks locally before launching any jobs.
             Report unsupported environments. No installations or image pulls are made.
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             If True, follow jobscript stdout and stderr until execution completes.
             Implies `wait`. Ctrl+C stops following without cancelling execution.
@@ -4562,6 +4574,9 @@ class Workflow(AppAware):
             creates a new submission.
         """
 
+        if warn_on_validation_failure and not check_envs:
+            raise ValueError("warn_on_validation_failure requires check_envs.")
+
         # Type hint for mypy
         status_context: AbstractContextManager[Status] | AbstractContextManager[None] = (
             rich.console.Console().status("Submitting workflow...")
@@ -4592,6 +4607,7 @@ class Workflow(AppAware):
                     record_environment_versions=record_environment_versions,
                     follow=follow,
                     check_envs=check_envs,
+                    warn_on_validation_failure=warn_on_validation_failure,
                 )
 
         if exceptions:

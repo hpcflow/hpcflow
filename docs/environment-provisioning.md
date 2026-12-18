@@ -549,8 +549,8 @@ implementations:
 ```
 
 `argv` is an argument vector, not a shell expression. The application registers
-the named validator; MatFlow's `damask-version` validator parses stdout with
-`damask-parse`, compares the reported DAMASK version with the selected
+the named validator; MatFlow's `damask-version` validator parses the DAMASK banner
+in stdout, compares the reported DAMASK version with the selected
 environment's `version` specifier, and records PETSc and MPI versions when
 present. The same check form works with imported and micromamba installations.
 Docker and Apptainer definitions can instead set `verify_validator` alongside
@@ -561,6 +561,21 @@ with a 120-second deadline including setup. A nonzero exit, timeout, missing
 version, or mismatch prevents successful verification. Dry runs do not execute
 checks. These probes run on the current machine, not through an allocation, and
 do not establish MPI or scientific-execution readiness.
+
+If a working installation reports an unexpected version, for example because a
+locally compiled binary was built without updating its version string, pass
+`--warn-on-validation-failure NAME` to `setup`, `env provision`, or (with
+`--check-envs`) `go` and `workflow submit`. Validator failures of that
+environment are then reported as warnings, and the warnings are listed in the
+provisioning result. Nonzero exits and timeouts still fail. The option is not
+saved, so repeat it on each command that runs the check. The name may be given
+with or without the application's environment-name suffix, e.g. `damask` or
+`damask_env` in MatFlow:
+
+```console
+matflow setup CSF3 --warn-on-validation-failure damask
+matflow go workflow.yaml --check-envs --warn-on-validation-failure damask
+```
 
 ### Staleness and cleanup
 

@@ -547,6 +547,26 @@ def test_cli_go_check_envs(demo: bool, option: list[str]) -> None:
     assert submit.call_args.kwargs["check_envs"] == bool(option)
 
 
+@pytest.mark.parametrize("demo", [False, True])
+def test_cli_go_warn_on_validation_failure_requires_check_envs(demo: bool) -> None:
+    app = Mock(wraps=hf)
+    if demo:
+        command = get_demo_workflow_CLI(app).commands["go"]
+        submit = app.make_and_submit_demo_workflow = Mock()
+    else:
+        command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+        submit = app.make_and_submit_workflow = Mock()
+    option = ["--warn-on-validation-failure", "damask"]
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+    assert result.exit_code == 2
+    assert "requires --check-envs" in result.output
+    submit.assert_not_called()
+
+    result = CliRunner().invoke(command, ["workflow.yaml", "--check-envs", *option])
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["warn_on_validation_failure"] == ("damask",)
+
+
 @pytest.mark.parametrize("option", [[], ["--record-environment-versions"]])
 def test_cli_go_record_environment_versions(option: list[str]) -> None:
     app = Mock(wraps=hf)

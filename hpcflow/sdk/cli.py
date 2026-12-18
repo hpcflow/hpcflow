@@ -47,6 +47,7 @@ from hpcflow.sdk.cli_common import (
     follow_option,
     delete_option,
     check_envs_option,
+    warn_on_validation_failure_option,
     record_environment_versions_option,
     add_to_known_opt,
     print_idx_opt,
@@ -294,6 +295,7 @@ def _make_API_CLI(app: BaseApp):
     @follow_option
     @delete_option
     @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -335,6 +337,7 @@ def _make_API_CLI(app: BaseApp):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: tuple[str, ...] = (),
         record_environment_versions: bool = False,
     ):
         """Generate and submit a new {app_name} workflow.
@@ -346,6 +349,8 @@ def _make_API_CLI(app: BaseApp):
         # TODO: allow submitting a persistent workflow via this command?
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        if warn_on_validation_failure and not check_envs:
+            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
         out = app.make_and_submit_workflow(
             template_file_or_str=template_file_or_str,
             is_string=string,
@@ -369,6 +374,7 @@ def _make_API_CLI(app: BaseApp):
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,
@@ -633,6 +639,7 @@ def _make_workflow_CLI(app: BaseApp):
     @follow_option
     @delete_option
     @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -659,16 +666,20 @@ def _make_workflow_CLI(app: BaseApp):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: tuple[str, ...] = (),
     ):
         """Submit the workflow."""
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        if warn_on_validation_failure and not check_envs:
+            raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
         out = wf.submit(
             JS_parallelism=js_parallelism,
             wait=wait,
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             modify_js=modify_js,
             return_idx=True,
@@ -2496,6 +2507,12 @@ def _print_provisioning_table(summary: list[dict[str, Any]]) -> None:
     Console().print(table)
 
 
+def _print_provisioning_warnings(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        for warning in item.get("warnings", ()):
+            click.secho(f"Warning: {warning}", fg="yellow", err=True)
+
+
 def _make_site_setup_CLI(app: BaseApp):
     @click.command("setup")
     @_editable_options
@@ -2545,6 +2562,7 @@ def _make_site_setup_CLI(app: BaseApp):
         is_flag=True,
         help="Replace conflicting saved environment definitions after verification.",
     )
+    @warn_on_validation_failure_option
     def setup(
         site,
         profile,
@@ -2559,6 +2577,7 @@ def _make_site_setup_CLI(app: BaseApp):
         editable,
         wheels,
         python_check_timeout: float | None,
+        warn_on_validation_failure: tuple[str, ...],
     ):
         """Configure a site and provision its selected environments and Python suite."""
         from hpcflow.sdk.environments import ProvisioningError
@@ -2593,6 +2612,7 @@ def _make_site_setup_CLI(app: BaseApp):
                     root=root,
                     replace=replace,
                     python_check_timeout=python_check_timeout,
+                    warn_on_validation_failure=warn_on_validation_failure,
                     on_progress=update_progress if status is not None else None,
                 )
         except (
@@ -2636,6 +2656,7 @@ def _make_site_setup_CLI(app: BaseApp):
             )
         elif environments:
             _print_provisioning_table(environments)
+        _print_provisioning_warnings(environments)
 
     return setup
 
@@ -2738,6 +2759,7 @@ def _make_env_CLI(app: BaseApp):
     @click.option("--micromamba-executable", type=str)
     @click.option("--root", type=click.Path(path_type=Path))
     @click.option("--replace", is_flag=True)
+    @warn_on_validation_failure_option
     def provision(
         environment_names,
         all_envs,
@@ -2762,6 +2784,7 @@ def _make_env_CLI(app: BaseApp):
         editable,
         wheels,
         python_check_timeout: float | None,
+        warn_on_validation_failure: tuple[str, ...],
     ) -> None:
         """Provision named environments using the built-in catalogue by default.
 
@@ -2806,6 +2829,7 @@ def _make_env_CLI(app: BaseApp):
             or wheels
             or use_current
             or python_check_timeout is not None
+            or warn_on_validation_failure
         ):
             raise click.UsageError(
                 "--show and --info cannot be combined with provisioning options."
@@ -2825,6 +2849,7 @@ def _make_env_CLI(app: BaseApp):
                 or with_method_specifier
                 or show_log
                 or python_check_timeout is not None
+                or warn_on_validation_failure
             ):
                 raise click.UsageError(
                     "Choose environment names, --all or --all-python; use --show to "
@@ -2900,6 +2925,7 @@ def _make_env_CLI(app: BaseApp):
                     python_only=all_python,
                     use_current=use_current,
                     python_check_timeout=python_check_timeout,
+                    warn_on_validation_failure=warn_on_validation_failure,
                 )
         except (
             ProvisioningError,
@@ -2935,6 +2961,7 @@ def _make_env_CLI(app: BaseApp):
             click.echo(f"See log at {log_path} for details.")
 
         _print_provisioning_table(summary)
+        _print_provisioning_warnings(summary)
 
     @env.command("status")
     @click.option(

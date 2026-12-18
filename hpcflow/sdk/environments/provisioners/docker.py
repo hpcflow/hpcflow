@@ -362,6 +362,7 @@ class DockerProvisioner(EnvironmentProvisioner):
                 validator_name,
                 readiness.stdout,
                 self.specifiers,
+                environment_name=self.name,
             )
         return status, report
 

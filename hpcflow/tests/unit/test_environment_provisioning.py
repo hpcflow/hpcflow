@@ -29,6 +29,7 @@ from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
 from hpcflow.sdk.environments import checks as environment_checks
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
+from hpcflow.sdk.environments.provisioners.base import validation_failures_as_warnings
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 from hpcflow.sdk.monitoring.environment_versions import (
     EnvironmentVersionObservation,
@@ -1272,6 +1273,65 @@ def test_import_validates_captured_command_output(
     definition["check_commands"][0]["argv"][-1] = "print('Version: 3.0.0')"
     with pytest.raises(
         environment_checks.EnvironmentCheckError, match="expected version 3.1.0"
+    ):
+        environment_checks.check_environment(hf, saved)
+
+
+def test_import_validation_failure_can_be_reported_as_warning(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = read_YAML_file(manifest)
+    definition = data["environments"]["provision_test_env"]["implementations"]["import"]
+    definition["check_commands"] = [
+        {
+            "argv": [sys.executable, "-c", "print('Version: 3.0.0')"],
+            "validator": "test-version",
+        }
+    ]
+    write_YAML_file(data, manifest)
+
+    def validate(output: str, specifiers: Mapping[str, str]) -> dict[str, str]:
+        raise ValueError("expected version 3.1.0")
+
+    monkeypatch.setattr(hf, "env_check_validators", {"test-version": validate})
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    with pytest.raises(provision.ProvisioningError, match="expected version 3.1.0"):
+        hf.provision_environments(manifest, method="import")
+    with pytest.raises(provision.ProvisioningError, match="not being provisioned: other"):
+        hf.provision_environments(
+            manifest, method="import", warn_on_validation_failure=["other"]
+        )
+    assert not hf.envs.get_all(name="provision_test_env")
+
+    with pytest.warns(provision.ProvisioningWarning, match="expected version 3.1.0"):
+        (result,) = hf.provision_environments(
+            manifest, method="import", warn_on_validation_failure=["provision_test"]
+        )
+    assert result["verified"] is True
+    (warning,) = result["warnings"]
+    assert "'provision_test'" in warning
+    (report,) = result["resolution"]["verification"]["commands"]
+    assert report["status"] == "warning"
+
+    saved = hf.envs.get(name="provision_test_env", site="test")
+    with pytest.raises(
+        environment_checks.EnvironmentCheckError, match="expected version 3.1.0"
+    ):
+        environment_checks.check_environment(hf, saved)
+    with (
+        pytest.warns(provision.ProvisioningWarning),
+        validation_failures_as_warnings(["provision_test_env"]),
+    ):
+        report = environment_checks.check_environment(hf, saved)
+    assert report["status"] == "warning"
+    assert report["warnings"] == [warning]
+
+    assert saved.provisioning is not None
+    definition = saved.provisioning["installation"]["definition"]
+    definition["check_commands"][0]["argv"][-1] = "raise SystemExit(3)"
+    with (
+        pytest.raises(environment_checks.EnvironmentCheckError, match="exit code 3"),
+        validation_failures_as_warnings(["provision_test_env"]),
     ):
         environment_checks.check_environment(hf, saved)
 

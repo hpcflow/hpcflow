@@ -326,6 +326,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                 validator_name,
                 output,
                 self.specifiers,
+                environment_name=self.name,
             )
         return report
 

@@ -1247,13 +1247,20 @@ class Submission(JSONLike):
         with path.open("wt", newline="\n") as fp:
             fp.write(js_funcs_str)
 
-    def check_environments(self, quiet: bool = False) -> list[dict[str, Any]]:
+    def check_environments(
+        self, quiet: bool = False, warn_on_validation_failure: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
         """Check saved environments required by outstanding jobs on this host.
 
         Failed checks abort submission even when ignore_errors is enabled. Checks
         use the configured default shell and do not guarantee batch-node readiness.
+        Check-output validation failures of environments named in
+        ``warn_on_validation_failure`` are reported as warnings instead.
         """
         from hpcflow.sdk.environments.checks import check_environment
+        from hpcflow.sdk.environments.provisioners.base import (
+            validation_failures_as_warnings,
+        )
 
         reports: list[dict[str, Any]] = []
         checked: set[tuple[tuple[str, ...], tuple[Any, ...]]] = set()
@@ -1266,13 +1273,16 @@ class Submission(JSONLike):
                 checked.add(key)
                 spec = self._app.Action.env_spec_from_hashable(key)
                 environment = self.environments.get(**spec)
-                report = check_environment(self._app, environment)
+                with validation_failures_as_warnings(warn_on_validation_failure):
+                    report = check_environment(self._app, environment)
                 reports.append(report)
                 if not quiet:
                     print(
                         f"Environment {environment.name!r} {dict(environment.specifiers)!r}: "
                         f"{report['status']}"
                     )
+                    for warning in report.get("warnings", ()):
+                        print(f"  Warning: {warning}")
         return reports
 
     @TimeIt.decorator

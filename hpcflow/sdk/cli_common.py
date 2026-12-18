@@ -226,6 +226,18 @@ check_envs_option = click.option(
     ),
 )
 #: Standard option
+warn_on_validation_failure_option = click.option(
+    "--warn-on-validation-failure",
+    "warn_on_validation_failure",
+    metavar="ENVIRONMENT",
+    multiple=True,
+    help=(
+        "Report a failed check-output validation (e.g. a version check) of the named "
+        "environment as a warning instead of an error. Failing check commands still "
+        "fail. Repeat for more environments."
+    ),
+)
+#: Standard option
 record_environment_versions_option = click.option(
     "--record-environment-versions",
     is_flag=True,
@@ -582,6 +594,7 @@ _add_doc_from_help(
     follow_option,
     delete_option,
     check_envs_option,
+    warn_on_validation_failure_option,
     record_environment_versions_option,
     add_to_known_opt,
     print_idx_opt,

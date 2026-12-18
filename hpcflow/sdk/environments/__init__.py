@@ -33,8 +33,13 @@ from hpcflow.sdk.environment_checks import (
     DEFAULT_PYTHON_CHECK_TIMEOUT,
     validate_python_check_timeout,
 )
-from .provisioners import EnvironmentProvisioner, InstallResult, ProvisioningError
-from .provisioners.base import log_provisioning_output
+from .provisioners import (
+    EnvironmentProvisioner,
+    InstallResult,
+    ProvisioningError,
+    ProvisioningWarning,
+)
+from .provisioners.base import log_provisioning_output, validation_failures_as_warnings
 from .provisioners.uv import UVProvisioner, exclusive_lock
 from .provisioners.micromamba import MicromambaProvisioner
 from .provisioners.registry import create_implementation, implementation_class
@@ -851,9 +856,10 @@ def apply_plan(
         else f"{plan.method}-{plan.fingerprint}"
     )
     with exclusive_lock(plan.record_root / "locks" / f"{lock_name}.lock"):
-        installed = provider.install(
-            plan, environment, reuse_definition=same, uv_executable=uv_executable
-        )
+        with validation_failures_as_warnings(()) as validation_warnings:
+            installed = provider.install(
+                plan, environment, reuse_definition=same, uv_executable=uv_executable
+            )
         record = _record_resolution(
             app, plan, installed.verification, installed.application_packages
         )
@@ -864,8 +870,22 @@ def apply_plan(
         **plan.summary(),
         "status": installed.status,
         "verified": installed.verified,
+        **({"warnings": validation_warnings} if validation_warnings else {}),
         **record,
     }
+
+
+def _check_validation_warning_names(
+    app: BaseApp, plans: Sequence[ProvisionPlan], names: Sequence[str]
+) -> None:
+    planned = {app.canonical_environment_name(plan.name) for plan in plans}
+    if unknown := sorted(
+        name for name in set(names) if app.canonical_environment_name(name) not in planned
+    ):
+        raise ProvisioningError(
+            "Validation warnings were requested for environments that are not being "
+            f"provisioned: {', '.join(unknown)}."
+        )
 
 
 def provision_environments(
@@ -876,22 +896,30 @@ def provision_environments(
     uv_executable: str | Path | None = None,
     micromamba_executable: str | Path | None = None,
     replace: bool = False,
+    warn_on_validation_failure: Sequence[str] = (),
     **options: Any,
 ) -> list[dict[str, Any]]:
+    """Plan and apply environment provisioning.
+
+    Validator failures of check commands for environments named in
+    ``warn_on_validation_failure`` are reported as warnings instead of errors.
+    """
     plans = plan_environments(app, source, **options)
+    _check_validation_warning_names(app, plans, warn_on_validation_failure)
     if dry_run:
         return [plan.summary() for plan in plans]
-    return [
-        apply_plan(
-            app,
-            plan,
-            uv_executable=uv_executable,
-            micromamba_executable=micromamba_executable,
-            replace=replace,
-            variables=options.get("variables"),
-        )
-        for plan in plans
-    ]
+    with validation_failures_as_warnings(warn_on_validation_failure):
+        return [
+            apply_plan(
+                app,
+                plan,
+                uv_executable=uv_executable,
+                micromamba_executable=micromamba_executable,
+                replace=replace,
+                variables=options.get("variables"),
+            )
+            for plan in plans
+        ]
 
 
 def _environment_provisioning_record(environment: Environment) -> Mapping[str, Any]:
@@ -1104,9 +1132,14 @@ def setup_site(
     editable: Sequence[str | Path] = (),
     wheels: Sequence[str | Path] = (),
     python_check_timeout: float | None = None,
+    warn_on_validation_failure: Sequence[str] = (),
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Import site configuration and apply its optional plan plus catalogue Python suite."""
+    """Import site configuration and apply its optional plan plus catalogue Python suite.
+
+    Validator failures of check commands for environments named in
+    ``warn_on_validation_failure`` are reported as warnings instead of errors.
+    """
     if python_check_timeout is not None:
         validate_python_check_timeout(python_check_timeout)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", site):
@@ -1207,6 +1240,7 @@ def setup_site(
         raise ProvisioningError(
             "Application source overrides require a site provisioning plan with a UV implementation."
         )
+    _check_validation_warning_names(app, plans, warn_on_validation_failure)
     result = {
         "site": site,
         "profile": source,
@@ -1231,16 +1265,17 @@ def setup_site(
         log_provisioning_output(message)
         if on_progress is not None:
             on_progress(message)
-        environments.append(
-            apply_plan(
-                app,
-                plan,
-                uv_executable=uv_executable,
-                micromamba_executable=micromamba_executable,
-                replace=replace,
-                variables=variables,
+        with validation_failures_as_warnings(warn_on_validation_failure):
+            environments.append(
+                apply_plan(
+                    app,
+                    plan,
+                    uv_executable=uv_executable,
+                    micromamba_executable=micromamba_executable,
+                    replace=replace,
+                    variables=variables,
+                )
             )
-        )
     result["environments"] = environments
     return result
 

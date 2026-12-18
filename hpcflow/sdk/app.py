@@ -281,6 +281,7 @@ if TYPE_CHECKING:
             follow: bool = False,
             delete: bool = False,
             check_envs: bool = False,
+            warn_on_validation_failure: Sequence[str] = (),
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _MakeAndSubmitDemoWorkflow(Protocol):
@@ -318,6 +319,7 @@ if TYPE_CHECKING:
             follow: bool = False,
             delete: bool = False,
             check_envs: bool = False,
+            warn_on_validation_failure: Sequence[str] = (),
             record_environment_versions: bool = False,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
@@ -338,6 +340,7 @@ if TYPE_CHECKING:
             follow: bool = False,
             delete: bool = False,
             check_envs: bool = False,
+            warn_on_validation_failure: Sequence[str] = (),
         ) -> Mapping[int, Sequence[int]] | None: ...
 
     class _Cancel(Protocol):
@@ -3260,6 +3263,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3336,6 +3340,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3403,6 +3410,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3589,6 +3597,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         record_environment_versions: bool = False,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
@@ -3663,6 +3672,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3726,6 +3738,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3754,6 +3767,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         follow: bool = False,
         delete: bool = False,
         check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
     ) -> Mapping[int, Sequence[int]] | None:
         """
         Submit an existing {app_name} workflow.
@@ -3782,6 +3796,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         check_envs:
             Run available environment checks locally before any jobs launch.
             Unsupported environments are reported; no provisioning is performed.
+        warn_on_validation_failure:
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow:
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3819,6 +3836,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 follow=follow,
                 delete=delete,
                 check_envs=check_envs,
+                warn_on_validation_failure=warn_on_validation_failure,
                 return_idx=True,
                 tasks=tasks,
                 quiet=quiet,
@@ -3832,6 +3850,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             follow=follow,
             delete=delete,
             check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
         )
         return None
 
