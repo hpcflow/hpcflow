@@ -31,6 +31,7 @@ from hpcflow.sdk.core.errors import (
     MissingElementGroup,
     MissingInputs,
     NoCoincidentInputSources,
+    ParameterInitialisationError,
     TaskTemplateInvalidNesting,
     TaskTemplateMultipleInputValues,
     TaskTemplateMultipleSchemaObjectives,
@@ -3771,11 +3772,13 @@ class WorkflowTask(AppAware):
     def __map_parameter_value(
         PV_cls: type[ParameterValue], meth: str | None, val: dict
     ) -> Any | ParameterValue:
-        if meth:
-            method: Callable = getattr(PV_cls, meth)
+        method: Callable = getattr(PV_cls, meth) if meth else PV_cls
+        try:
             return method(**val)
-        else:
-            return PV_cls(**val)
+        except (KeyError, IndexError, ValueError) as err:
+            # `_get_merged_parameter_data` takes these to mean that the data does not exist,
+            # and would return a default value instead
+            raise ParameterInitialisationError(PV_cls, meth, err) from err
 
     @TimeIt.decorator
     def _get_merged_parameter_data(
