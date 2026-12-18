@@ -5380,7 +5380,9 @@ class Workflow(AppAware):
         return submission_jobscripts, all_element_deps
 
     @load_workflow_config
-    def _record_python_environments(self, submission_idx: int, jobscript_idx: int) -> None:
+    def _record_python_environments(
+        self, submission_idx: int, jobscript_idx: int
+    ) -> None:
         from ..submission.environment_versions import record_python_environments
 
         jobscript = self.submissions[submission_idx].jobscripts[jobscript_idx]
@@ -7349,6 +7351,41 @@ class Workflow(AppAware):
             run_id=run_id,
             run_idx=run_idx,
             columns=columns,
+        )
+
+    def show_environment_versions(
+        self,
+        *,
+        submission_idx: int | None = None,
+        jobscript_idx: int | None = None,
+        environment: str | None = None,
+        run_id: int | None = None,
+        distributions: bool = False,
+        packages: str | Sequence[str] | None = None,
+        as_json: bool = False,
+    ) -> None:
+        """Print runtime Python environment inventories recorded for submissions.
+
+        Inventories exist only for submissions created with
+        ``record_environment_versions=True``. By default, print one row per
+        jobscript observation of an environment. Set ``distributions=True``, or give
+        ``packages`` (comma-separated names or shell-style patterns), to list the
+        distributions in each distinct selected inventory with their installation
+        source. ``run_id`` selects the observation of that run's environment by its
+        jobscript and cannot be combined with the other selectors. ``as_json``
+        prints the selected observations and inventories as JSON.
+        """
+        from ..monitoring.environment_versions import show_environment_versions
+
+        show_environment_versions(
+            self,
+            submission_idx=submission_idx,
+            jobscript_idx=jobscript_idx,
+            environment=environment,
+            run_id=run_id,
+            distributions=distributions,
+            packages=packages,
+            as_json=as_json,
         )
 
     def show_all_EAR_statuses(self) -> None:

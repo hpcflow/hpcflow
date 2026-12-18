@@ -155,6 +155,12 @@ Path(__OUTPUT__).write_text(json.dumps({
 """
 
 
+def environment_identity(environment: Environment) -> str:
+    """Key under which a jobscript's observation of this environment is stored."""
+    env_info = {"name": environment.name, "specifiers": environment.specifiers}
+    return sha256(json.dumps(env_info, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 class _InventoryProbeError(RuntimeError):
     """The configured environment could not produce an inventory."""
 
@@ -255,9 +261,7 @@ def record_python_environments(jobscript: Jobscript) -> None:
         if not instances:
             continue
         env_info = {"name": environment.name, "specifiers": environment.specifiers}
-        identity = sha256(
-            json.dumps(env_info, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        identity = environment_identity(environment)
         if identity in observations:
             continue
         observation = {**env_info, "captured_at": datetime.now(timezone.utc).isoformat()}

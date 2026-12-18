@@ -845,6 +845,24 @@ metadata associates each observation with its environment. Read them through
 `records` and `jobscripts` references. Ordinary submissions do not perform
 probes or create inventory records.
 
+Inspect them from the command line with `show-env-versions`:
+
+```console
+matflow workflow WORKFLOW_REF show-env-versions
+matflow workflow WORKFLOW_REF show-env-versions --run-id 12 --package 'damask*,numpy'
+matflow workflow WORKFLOW_REF show-env-versions --sub 0 --js 1 --env damask_parse --dists
+matflow workflow WORKFLOW_REF show-env-versions --json
+```
+
+Without `--dists`, it prints one row per jobscript observation: status, Python
+and application versions, distribution count, and inventory fingerprint.
+`--dists` lists the distributions in each distinct selected inventory with
+their source (`git`, `editable` with commit and dirty state). `--package`
+filters those by comma-separated names or shell-style patterns, and implies
+`--dists`. `--run-id` selects the observation for that run's environment in
+the jobscript that ran it. The Python equivalent is
+`workflow.show_environment_versions(...)`.
+
 For an array jobscript, only array task 1 samples the environments, so array
 size does not multiply probes or records. This is a sample from that task, not
 proof that every array task or compute node has identical software. The feature

@@ -507,3 +507,34 @@ Inspect individual action runs
     .. code-block:: python
 
         workflow.show_runs(state="error")
+
+
+Inspect recorded Python environment versions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. jinja:: first_ctx
+
+    Submissions created with ``--record-environment-versions`` (or
+    ``record_environment_versions=True``) capture the Python distributions of
+    each environment once per jobscript. Use ``show-env-versions`` to inspect them:
+
+    .. code-block:: console
+
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --run-id 12 --package "numpy,scipy"
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --sub 0 --js 1 --dists
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --json
+
+    By default, the command prints one row per jobscript and environment. ``--dists``
+    lists the distributions of each selected inventory with their source: a Git
+    commit, or an editable checkout with its commit and whether it had uncommitted
+    changes. ``--package`` filters distributions by comma-separated names or
+    shell-style patterns and implies ``--dists``. Select inventories with ``--sub``,
+    ``--js`` and ``--env``, or with ``--run-id`` for the environment of a run.
+    For array jobscripts, the inventory is sampled from array task 1 only.
+
+    The same inspection is available in Python:
+
+    .. code-block:: python
+
+        workflow.show_environment_versions(run_id=12, packages="numpy,scipy")

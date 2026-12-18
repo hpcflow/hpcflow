@@ -979,6 +979,66 @@ def _make_workflow_CLI(app: BaseApp):
             **{name: value for name, value in options.items() if value is not None},
         )
 
+    @workflow.command(name="show-env-versions")
+    @click.option(
+        "--sub", "submission_idx", type=click.IntRange(min=0), help="Submission index."
+    )
+    @click.option(
+        "--js",
+        "jobscript_idx",
+        type=click.IntRange(min=0),
+        help="Jobscript index within each selected submission.",
+    )
+    @click.option("--env", "environment", help="Environment name.")
+    @click.option(
+        "--run-id",
+        type=click.IntRange(min=0),
+        help="Select the environment observation for this run's jobscript.",
+    )
+    @click.option(
+        "-d",
+        "--dists",
+        "distributions",
+        is_flag=True,
+        help="List the distributions in each selected inventory.",
+    )
+    @click.option(
+        "-p",
+        "--package",
+        "packages",
+        help="Only list these distributions: comma-separated names or patterns (numpy,damask*). Implies --dists.",
+    )
+    @click.option("--json", "as_json", is_flag=True, help="Print JSON instead of tables.")
+    @_pass_workflow
+    def show_env_versions(
+        wf: Workflow,
+        submission_idx: int | None,
+        jobscript_idx: int | None,
+        environment: str | None,
+        run_id: int | None,
+        distributions: bool,
+        packages: str | None,
+        as_json: bool,
+    ):
+        """Show Python environment inventories recorded at jobscript start.
+
+        Inventories are recorded for submissions made with
+        --record-environment-versions. Without --dists, print one row per jobscript
+        observation of an environment.
+        """
+        try:
+            wf.show_environment_versions(
+                submission_idx=submission_idx,
+                jobscript_idx=jobscript_idx,
+                environment=environment,
+                run_id=run_id,
+                distributions=distributions,
+                packages=packages,
+                as_json=as_json,
+            )
+        except ValueError as error:
+            raise click.UsageError(str(error)) from error
+
     @workflow.command(name="show-all-status")
     @_pass_workflow
     def show_all_EAR_statuses(wf: Workflow):

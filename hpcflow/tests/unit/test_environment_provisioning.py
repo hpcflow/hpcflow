@@ -20,7 +20,7 @@ import pytest
 from rich.console import Console
 
 from hpcflow.app import app as hf
-from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI
+from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI, _make_workflow_CLI
 from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
 from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
@@ -573,12 +573,14 @@ def _write_test_distribution(
 
 @pytest.mark.parametrize(
     ("shell_name", "shell_executable", "store"),
-    [
-        ("powershell", "powershell.exe", "zarr"),
-        ("powershell", "pwsh.exe", "json"),
-    ]
-    if os.name == "nt"
-    else [("bash", "bash", "zarr"), ("bash", "bash", "json")],
+    (
+        [
+            ("powershell", "powershell.exe", "zarr"),
+            ("powershell", "pwsh.exe", "json"),
+        ]
+        if os.name == "nt"
+        else [("bash", "bash", "zarr"), ("bash", "bash", "json")]
+    ),
 )
 def test_jobscript_records_runtime_python_inventory(
     tmp_path: Path,
@@ -622,7 +624,9 @@ def test_jobscript_records_runtime_python_inventory(
 
     noisy_setup = "Write-Output 'setup output'" if powershell else "echo 'setup output'"
     failing_setup = (
-        "throw 'test setup failed'" if powershell else "echo 'test setup failed' >&2; exit 1"
+        "throw 'test setup failed'"
+        if powershell
+        else "echo 'test setup failed' >&2; exit 1"
     )
     setups = {
         "working_env": (noisy_setup, with_packages("base")),
@@ -684,7 +688,8 @@ def test_jobscript_records_runtime_python_inventory(
     functions = shell.JS_FUNCS.format(
         workflow_app_alias=jobscript.workflow_app_alias,
         env_setup="",
-        app_invoc=get_env_py_exe("powershell" if powershell else "bash") + " -m hpcflow.cli",
+        app_invoc=get_env_py_exe("powershell" if powershell else "bash")
+        + " -m hpcflow.cli",
         app_caps="HPCFLOW",
         config_dir=hf.config.config_directory,
         config_invoc_key=hf.config.config_key,
@@ -870,6 +875,149 @@ def test_runtime_inventory_timeout_is_recorded(
     assert observation["error"] == "Python inventory probe timed out after 2 seconds."
     assert persisted["records"] == {}
     assert list(submission.environment_versions_path.iterdir()) == []
+
+
+def _recorded_inventory_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    inventory = {
+        "python_executable": "/opt/parser/bin/python",
+        "python_version": "3.12.1",
+        "hpcflow_version": "1.0.0",
+        "application_version": "1.0.0",
+        "distributions": [
+            {
+                "name": "damask-parse",
+                "version": "0.2.0",
+                "provenance": {"type": "git", "commit_id": "a" * 40},
+            },
+            {
+                "name": "MatFlow",
+                "version": "0.6.0",
+                "provenance": {"type": "editable", "commit_id": "b" * 40, "dirty": True},
+            },
+            {"name": "numpy", "version": "2.0.0"},
+        ],
+    }
+
+    def probe(jobscript, environment, command):
+        if environment.name == "broken_env":
+            raise environment_versions._InventoryProbeError("setup failed")
+        return inventory
+
+    monkeypatch.setattr(environment_versions, "_probe", probe)
+    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    for name in ("parser_env", "broken_env"):
+        hf.save_env(
+            hf.Environment(name=name, executables=get_python_executables(hf, "python"))
+        )
+    hf._load_template_components("environments")
+    task = hf.Task(
+        schema=hf.TaskSchema(
+            objective="inventory_listing",
+            actions=[
+                hf.Action(
+                    environments=[hf.ActionEnvironment(environment=name)],
+                    commands=[hf.Command(command="<<executable:python_script>>")],
+                )
+                for name in ("parser_env", "broken_env")
+            ],
+        )
+    )
+    workflow = hf.Workflow.from_template(
+        hf.WorkflowTemplate(name="inventory_listing", tasks=[task]),
+        path=tmp_path,
+        store="json",
+    )
+    assert workflow.add_submission(record_environment_versions=True) is not None
+    workflow._record_python_environments(0, 0)
+    return workflow
+
+
+def _show_env_versions(workflow, *args: str):
+    return CliRunner().invoke(
+        _make_workflow_CLI(hf),
+        [str(workflow.path), "show-env-versions", *args],
+        env={"COLUMNS": "200"},
+    )
+
+
+def test_show_env_versions_summarises_and_lists_distributions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = _recorded_inventory_workflow(tmp_path, monkeypatch)
+    parser_run, broken_run = sorted(
+        int(i) for i in workflow.submissions[0].jobscripts[0].all_EAR_IDs
+    )
+
+    summary = _show_env_versions(workflow)
+    assert summary.exit_code == 0, summary.output
+    for text in (
+        "parser_env",
+        "captured",
+        "3.12.1",
+        "broken_env",
+        "unavailable",
+        "setup failed",
+    ):
+        assert text in summary.output
+
+    listed = _show_env_versions(
+        workflow, "--run-id", str(parser_run), "-p", "damask*,matflow"
+    )
+    assert listed.exit_code == 0, listed.output
+    assert "git aaaaaaaaaaaa" in listed.output
+    assert "editable (bbbbbbbbbbbb, dirty)" in listed.output
+    assert "Python 3.12.1 at /opt/parser/bin/python" in listed.output
+    assert "numpy" not in listed.output and "broken_env" not in listed.output
+
+    failed = _show_env_versions(workflow, "--run-id", str(broken_run), "--dists")
+    assert failed.exit_code == 0, failed.output
+    assert (
+        "broken_env: submission 0, jobscript 0 - unavailable: setup failed"
+        in failed.output
+    )
+
+    # The environment-name suffix is optional, as for other environment commands.
+    as_json = _show_env_versions(workflow, "--env", "parser", "--json")
+    assert as_json.exit_code == 0, as_json.output
+    data = json.loads(as_json.output)
+    (observation,) = data["observations"]
+    assert observation["name"] == "parser_env"
+    assert observation["status"] == "captured"
+    assert [
+        item["name"]
+        for item in data["records"][observation["fingerprint"]]["distributions"]
+    ] == ["damask-parse", "MatFlow", "numpy"]
+
+    combined = _show_env_versions(workflow, "--run-id", str(parser_run), "--sub", "0")
+    assert combined.exit_code == 2
+    assert "cannot be combined" in combined.output
+
+
+def test_show_env_versions_explains_unrecorded_submissions(tmp_path: Path) -> None:
+    hf.save_env(
+        hf.Environment(name="plain_env", executables=get_python_executables(hf, "python"))
+    )
+    hf._load_template_components("environments")
+    task = hf.Task(
+        schema=hf.TaskSchema(
+            objective="inventory_absent",
+            actions=[
+                hf.Action(
+                    environments=[hf.ActionEnvironment(environment="plain_env")],
+                    commands=[hf.Command(command="<<executable:python_script>>")],
+                )
+            ],
+        )
+    )
+    workflow = hf.Workflow.from_template(
+        hf.WorkflowTemplate(name="inventory_absent", tasks=[task]),
+        path=tmp_path,
+        store="json",
+    )
+    assert workflow.add_submission() is not None
+    result = _show_env_versions(workflow)
+    assert result.exit_code == 0, result.output
+    assert "Submit with --record-environment-versions" in result.output
 
 
 def test_unknown_prefix_is_never_removed(manifest, tmp_path, installation):
