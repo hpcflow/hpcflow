@@ -530,11 +530,31 @@ set `verify_application: false`; verification checks the interpreter and `check_
 without requiring MatFlow/HPCFlow in that environment. Use this only when the scripts
 actually support that separation.
 
-Verification uses the candidate's real setup and executable before registering it.
-It runs on the current machine, not a compute node, and does not verify external solvers.
-The `import` backend reads an existing environment definition, supports arbitrary
-executable labels, registers it and reports `verified: false`. It does not install
-software or download containers.
+Python verification uses the candidate's real setup and executable before
+registering it. It runs on the current machine, not a compute node, and does not
+verify external solvers.
+
+The `import` backend registers an existing environment definition without
+installing software or downloading containers. It reports `verified: false` by
+default. A site maintainer can declare native readiness checks in the import
+implementation:
+
+```yaml
+implementations:
+  import:
+    source: installed-environments.yaml
+    check_commands:
+      - [/site/bin/check-solver, "3.1.0"]
+```
+
+Here `check-solver` is an illustrative site-provided serial probe that returns
+nonzero if the expected version is unavailable. Each command is an argument list,
+not a shell expression. HPCFlow runs each command after the environment's setup
+in the configured Bash or PowerShell, with a 120-second deadline per command
+including setup. A nonzero exit or timeout prevents registration. Dry runs do
+not execute checks. Specify only commands known to be safe on the current host:
+HPCFlow does not infer executable flags, launch an allocation, parse version
+output, or verify MPI or scientific execution.
 
 ### Staleness and cleanup
 
@@ -1021,6 +1041,8 @@ UV checks exercise the saved Python executable and setup, declared imports,
 application/SDK versions when required, and editable source locations. Docker
 checks contact the daemon, inspect the pinned image's digest/platform and run its
 declared readiness command. They never install packages or pull missing images.
+Imported environments rerun any `check_commands` from the saved implementation
+against the saved environment setup.
 An application-specific provisioner can override `check(environment)` to return
 a verification dictionary, or `None` when it has no check. Ordinary configured
 environments with a `python_script` executable use the Python check too.

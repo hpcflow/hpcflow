@@ -25,6 +25,7 @@ from hpcflow.sdk.cli import _make_env_CLI, _make_site_setup_CLI, _make_workflow_
 from hpcflow.sdk.core.utils import read_YAML_file, write_YAML_file
 from hpcflow.sdk import environments as provision
 from hpcflow.sdk.environment_checks import PythonEnvironmentCheckError
+from hpcflow.sdk.environments import checks as environment_checks
 from hpcflow.sdk.environments.provisioners import uv
 from hpcflow.sdk.environments.provisioners import micromamba
 from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
@@ -1190,6 +1191,78 @@ def test_import_backend_registers_recipe_without_installer(
     hf.provision_environments(manifest, method="import")
     assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
     bootstrap.assert_not_called()
+
+
+def test_import_checks_native_command_at_provisioning_and_preflight(
+    manifest: Path, tmp_path: Path
+) -> None:
+    data = read_YAML_file(manifest)
+    definition = data["environments"]["provision_test_env"]["implementations"]["import"]
+    marker = tmp_path / "solver version.txt"
+    definition["setup"] = [
+        "$env:HPCFLOW_TEST_NATIVE = 'ready'"
+        if hf.config.default_shell == "powershell"
+        else "export HPCFLOW_TEST_NATIVE=ready"
+    ]
+    command = [
+        sys.executable,
+        "-c",
+        "import os, sys; from pathlib import Path; "
+        "assert os.environ['HPCFLOW_TEST_NATIVE'] == 'ready'; "
+        "assert Path(sys.argv[1]).is_file(), 'solver version missing'; "
+        "assert Path(sys.argv[1]).read_text() == sys.argv[2]; "
+        "assert sys.argv[3] == 'literal; $HOME'",
+        str(marker),
+        "3.1.0",
+        "literal; $HOME",
+    ]
+    definition["check_commands"] = [command]
+    write_YAML_file(data, manifest)
+    root = tmp_path / "managed"
+
+    hf.provision_environments(manifest, method="import", root=root, dry_run=True)
+    assert not root.exists()
+    with pytest.raises(provision.ProvisioningError, match="failed .*exit code"):
+        hf.provision_environments(manifest, method="import", root=root)
+    assert not hf.envs.get_all(name="provision_test_env")
+
+    marker.write_text("3.1.0", encoding="utf-8", newline="\n")
+    (result,) = hf.provision_environments(manifest, method="import", root=root)
+    assert result["verified"] is True
+    saved = hf.envs.get(name="provision_test_env", site="test")
+    assert environment_checks.check_environment(hf, saved)["verification"] == {
+        "commands": [command]
+    }
+    marker.unlink()
+    with pytest.raises(
+        environment_checks.EnvironmentCheckError, match="solver version missing"
+    ):
+        environment_checks.check_environment(hf, saved)
+
+
+def test_import_rejects_shell_expression_as_check_command(manifest: Path) -> None:
+    data = read_YAML_file(manifest)
+    definition = data["environments"]["provision_test_env"]["implementations"]["import"]
+    definition["check_commands"] = ["solver --version"]
+    write_YAML_file(data, manifest)
+    with pytest.raises(provision.ProvisioningError, match="nonempty argument lists"):
+        hf.provision_environments(manifest, method="import", dry_run=True)
+
+
+def test_import_check_timeout_prevents_registration(
+    manifest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "hpcflow.sdk.environments.provisioners.imported.DEFAULT_PYTHON_CHECK_TIMEOUT",
+        0.2,
+    )
+    data = read_YAML_file(manifest)
+    definition = data["environments"]["provision_test_env"]["implementations"]["import"]
+    definition["check_commands"] = [[sys.executable, "-c", "import time; time.sleep(30)"]]
+    write_YAML_file(data, manifest)
+    with pytest.raises(provision.ProvisioningError, match="timed out after 0.2 seconds"):
+        hf.provision_environments(manifest, method="import", root=tmp_path / "managed")
+    assert not hf.envs.get_all(name="provision_test_env")
 
 
 def test_import_registers_in_provisioned_file_and_moves_legacy_import(manifest):
