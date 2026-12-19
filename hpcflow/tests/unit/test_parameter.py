@@ -11,7 +11,10 @@ import pytest
 import requests
 
 from hpcflow.app import app as hf
-from hpcflow.sdk.core.errors import ParametersMetadataReadOnlyError
+from hpcflow.sdk.core.errors import (
+    ParameterInitialisationError,
+    ParametersMetadataReadOnlyError,
+)
 from hpcflow.sdk.typing import hydrate
 from hpcflow.sdk.core.parameters import ParameterValue
 
@@ -24,6 +27,44 @@ class MyParameterP1(ParameterValue):
 
     def CLI_format(self):
         return str(self.a)
+
+
+@dataclass
+@hydrate
+class MyParameterInvalid(ParameterValue):
+    _typ: ClassVar[str] = "p1_invalid_test"
+    a: int
+
+    def __post_init__(self):
+        raise ValueError("bad value")
+
+    @classmethod
+    def from_data(cls, a):
+        raise ValueError("bad data")
+
+
+@pytest.mark.parametrize(
+    "method, message", [("", "bad value"), ("::from_data", "bad data")]
+)
+def test_invalid_parameter_value_raises(tmp_path: Path, method: str, message: str):
+    """Test an error in making a parameter value is not mistaken for a missing value."""
+    hf.parameters.add_object(hf.Parameter("p1_invalid_test"), skip_duplicates=True)
+    s1 = hf.TaskSchema(objective="t1", inputs=[hf.SchemaInput("p1_invalid_test")])
+    t1 = hf.Task(
+        schema=s1,
+        inputs=[
+            hf.InputValue(
+                "p1_invalid_test",
+                value={"a": 1},
+                value_class_method=method.removeprefix("::") or None,
+            )
+        ],
+    )
+    wk = hf.Workflow.from_template_data(
+        template_name="test_invalid_parameter", path=tmp_path, tasks=[t1]
+    )
+    with pytest.raises(ParameterInitialisationError, match=message):
+        wk.tasks.t1.elements[0].get("inputs.p1_invalid_test")
 
 
 @pytest.mark.integration
