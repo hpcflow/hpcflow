@@ -136,21 +136,24 @@ def cli_runner():
     """Pytest fixture to ensure the current config directory and key are used when
     invoking the CLI."""
     runner = CliRunner()
-    common_args = [
-        "--config-dir",
-        str(hf.config.config_directory),
-        "--config-key",
-        hf.config.config_key,
-    ]
-
-    # to avoid warnings about config already loaded, we unload first (the CLI command
-    # will immediately reload it):
-    hf.unload_config()
+    config_dir = hf.config.config_directory
+    config_key = hf.config.config_key
+    common_args = ["--config-dir", str(config_dir), "--config-key", config_key]
 
     def invoke(args=None, cli=None, **kwargs):
+        # to avoid warnings about config already loaded, we unload first (the CLI
+        # command will reload it):
+        if hf.is_config_loaded:
+            hf.unload_config()
         all_args = common_args + (args or [])
         cli = cli or hf.cli
-        return runner.invoke(cli, args=all_args, **kwargs)
+        try:
+            return runner.invoke(cli, args=all_args, **kwargs)
+        finally:
+            # eager options (e.g. `--version`) exit before the config is reloaded;
+            # without this, later tests would lazily load the user's real config:
+            if not hf.is_config_loaded:
+                hf.load_config(config_dir=config_dir, config_key=config_key)
 
     return invoke
 

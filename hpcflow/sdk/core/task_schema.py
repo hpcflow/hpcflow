@@ -275,7 +275,14 @@ class TaskSchema(JSONLike):
                 for preset in self.environment_presets.values()
                 for preset_name in preset
             }
-            if bad_envs := preset_envs - env_names:
+            canonical_names = {
+                self._app.canonical_environment_name(name) for name in env_names
+            }
+            if bad_envs := {
+                name
+                for name in preset_envs
+                if self._app.canonical_environment_name(name) not in canonical_names
+            }:
                 raise EnvironmentPresetUnknownEnvironmentError(self.name, bad_envs)
 
         # if version is not None:  # TODO: this seems fragile

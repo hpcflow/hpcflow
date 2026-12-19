@@ -4,7 +4,7 @@ concurrency: bump-downstream
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["release"]
+    workflows: ["Release"]
     types:
       - completed
 
@@ -58,12 +58,22 @@ jobs:
           HPCFLOW_VERSION: ${{ steps.get_version.outputs.HPCFLOW_VERSION }}
         run: poetry add hpcflow@${HPCFLOW_VERSION}
 
+      - name: Refresh MatFlow scientific dependency locks
+        run: |
+          if [ -f tools/update_environment_locks.py ]; then
+            UV_PATH=$(poetry run python -c 'import os; from pathlib import Path; from hpcflow.sdk.environments.provisioners.uv import ensure_uv; print(ensure_uv(Path(os.environ["RUNNER_TEMP"]) / "bump-environment-tools"))')
+            poetry run python tools/update_environment_locks.py --uv "$UV_PATH"
+          fi
+
       - name: Commit changes
         id: commit
         env:
           HPCFLOW_VERSION: ${{ steps.get_version.outputs.HPCFLOW_VERSION }}
         run: |
           git add pyproject.toml poetry.lock
+          if [ -d matflow/data/environments/uv ]; then
+            git add matflow/data/environments/uv
+          fi
           if git diff --cached --quiet; then
             echo "MatFlow develop already uses hpcflow ${HPCFLOW_VERSION}; nothing to do."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -80,7 +90,7 @@ jobs:
           HPCFLOW_VERSION: ${{ steps.get_version.outputs.HPCFLOW_VERSION }}
         run: |
           TITLE="Bump hpcflow version to ${HPCFLOW_VERSION}"
-          BODY="Created by GitHub action"
+          BODY="Updates HPCFlow and refreshes the scientific environment locks when supported. The demo workflow validates provisioning against candidate application wheels on this bump branch."
           # Use REST to avoid GraphQL queries that require additional token scopes.
           PR_NUMBER=$(gh api --method GET repos/hpcflow/matflow/pulls \
             -f base=develop -f head=hpcflow:bump/hpcflow -f state=open \

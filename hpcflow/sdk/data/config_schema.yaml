@@ -24,6 +24,7 @@ rules:
         - program_manifest_file
         - data_dir
         - remote_import_dir
+        - site_profiles_dir
         - program_dir
         - default_workflow_path
         - workflow_name_use_dir
@@ -39,6 +40,8 @@ rules:
         - show_columns
         - show_list_columns
         - move_scratch_to_workflow
+        - check_envs
+        - record_env_versions
   - path: []
     condition:
       value.required_keys:
@@ -267,6 +270,15 @@ rules:
     condition:
       value.is_instance: [str, path]
 
+  - path: [site_profiles_dir]
+    doc: >
+      If provided, this overrides the application's site profile directory used by
+      `setup`. It can be a local path or an fsspec URL.
+    condition:
+      and:
+        - value.type.equal_to: str
+        - value.length.greater_than: 0
+
   - path: [demo_data_manifest_file]
     doc: Deprecated. Please use `data_manifest_file` instead.
     condition:
@@ -391,5 +403,22 @@ rules:
     doc: >
       If True, move retained custom-scratch execution directories into the workflow
       after an element iteration finishes or its remaining actions are skipped.
+    condition:
+      value.is_instance: [bool]
+
+  - path: [check_envs]
+    doc: >
+      If True (the default), run available environment checks on the submission host
+      before launching jobs, unless overridden by `--check-envs/--no-check-envs` or the
+      `check_envs` argument of the submission API.
+    condition:
+      value.is_instance: [bool]
+
+  - path: [record_env_versions]
+    doc: >
+      If True (the default), new submissions capture Python package inventories once
+      per jobscript at execution time, unless overridden by
+      `--record-env-versions/--no-record-env-versions` or the
+      `record_env_versions` argument of the submission API.
     condition:
       value.is_instance: [bool]

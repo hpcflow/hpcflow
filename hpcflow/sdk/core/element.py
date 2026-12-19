@@ -1413,9 +1413,10 @@ class ElementIteration(AppAware):
         for dat in resource_specs.values():
             if "environments" in dat:
                 # keep only relevant user-provided environment specifiers:
-                dat["environments"] = {
-                    k: v for k, v in dat["environments"].items() if k == env_name
-                }
+                key = self._app.environment_name_key(env_name, dat["environments"])
+                dat["environments"] = (
+                    {env_name: dat["environments"][key]} if key is not None else {}
+                )
                 # merge user-provided specifiers into action specifiers:
                 dat["environments"].setdefault(env_name, {}).update(
                     copy.deepcopy(env_spec)
@@ -1483,7 +1484,8 @@ class ElementIteration(AppAware):
             if not scope_envs:
                 continue
 
-            if user_env_spec := scope_envs.get(env_name):
+            key = self._app.environment_name_key(env_name, scope_envs)
+            if key is not None and (user_env_spec := scope_envs[key]):
                 env_spec.update(user_env_spec)
 
         return env_spec

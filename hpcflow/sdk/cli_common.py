@@ -216,6 +216,48 @@ follow_option = click.option(
     default=False,
 )
 #: Standard option
+check_envs_option = click.option(
+    "--check-envs/--no-check-envs",
+    default=None,
+    help=(
+        "Run available environment checks on the submission host before launching jobs. "
+        "Report unsupported environments. Does not install packages or pull images. "
+        "Defaults to the check_envs config item (default: on)."
+    ),
+)
+#: Standard option
+warn_on_validation_failure_option = click.option(
+    "--warn-on-validation-failure",
+    "warn_on_validation_failure",
+    metavar="ENVIRONMENT",
+    multiple=True,
+    help=(
+        "Report a failed check-output validation (e.g. a version check) of the named "
+        "environment as a warning instead of an error. Failing check commands still "
+        "fail. Repeat for more environments."
+    ),
+)
+#: Standard option
+record_env_versions_option = click.option(
+    "--record-env-versions/--no-record-env-versions",
+    default=None,
+    help=(
+        "Capture Python package inventories once per jobscript at execution time. "
+        "Defaults to the record_env_versions config item (default: on)."
+    ),
+)
+
+
+def check_warn_on_validation_failure(
+    app: BaseApp, check_envs: bool | None, warn_on_validation_failure: Sequence[str]
+) -> None:
+    """Reject ``--warn-on-validation-failure`` when environment checks are disabled."""
+    if warn_on_validation_failure and (
+        check_envs is False
+        or (check_envs is None and not app.config.get("check_envs"))
+    ):
+        raise click.UsageError("--warn-on-validation-failure requires --check-envs.")
+#: Standard option
 delete_option = click.option(
     "--delete",
     help=(
@@ -565,6 +607,9 @@ _add_doc_from_help(
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
+    warn_on_validation_failure_option,
+    record_env_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,

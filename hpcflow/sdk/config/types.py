@@ -119,6 +119,10 @@ class ConfigDescriptor(TypedDict):
     show_list_columns: NotRequired[list[str]]
     #: Move retained custom-scratch execution directories back into the workflow.
     move_scratch_to_workflow: NotRequired[bool]
+    #: Whether to check environments before submission by default.
+    check_envs: NotRequired[bool]
+    #: Whether to record Python environment versions by default.
+    record_env_versions: NotRequired[bool]
 
 
 class InvocationDescriptor(TypedDict):

@@ -1,0 +1,12 @@
+{
+  "version": "0.13.14",
+  "source": "https://github.com/astral-sh/uv/releases/tag/0.13.14",
+  "sha256": {
+    "uv-aarch64-apple-darwin.tar.gz": "698daab0890891db80485b6f400c1952b322c651f0a2a0213ce933da91e6a368",
+    "uv-aarch64-pc-windows-msvc.zip": "9324c585d3f3def97fb20f5964bb30c10356243dc814c334e2b053e40ce3078f",
+    "uv-aarch64-unknown-linux-gnu.tar.gz": "491d65a789c851fd4c05d7bcd053086bcfd0c949f4bacf80dff267da2d2b16bc",
+    "uv-x86_64-apple-darwin.tar.gz": "6d070845aa31c6733cc1e6e1900ffbbbfbaad6069a5a52a6ce5f745f179c9c3b",
+    "uv-x86_64-pc-windows-msvc.zip": "6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113",
+    "uv-x86_64-unknown-linux-gnu.tar.gz": "7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595"
+  }
+}

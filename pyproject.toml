@@ -45,11 +45,13 @@ requests = "^2.33.1"
 platformdirs = "^4.9.6"
 pyzmq = ">=26.0.3,<28.0.0"
 typing-extensions = "^4.12.2"
+tomli = {version = ">=2,<3", python = "<3.11"}
 numcodecs = [
     {version = "0.12.1", python = "<3.13"},
     {version = "^0.13.1", python = ">=3.13"},
 ]
 jinja2 = "^3.1.6"
+packaging = ">=23.0"
 ipywidgets = "^8.1.8"
 zstandard = "^0.25.0"
 tzlocal = ">=5.3,<6"

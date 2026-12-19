@@ -13,14 +13,17 @@ import subprocess
 import tempfile
 from typing import TYPE_CHECKING
 
-import psutil
-
 from hpcflow import __version__ as engine_version
 from hpcflow.sdk.submission.shells import get_shell
+from hpcflow.sdk.utils.envs import environment_shell_script, run_environment_probe
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from hpcflow.sdk.app import BaseApp
+    from hpcflow.sdk.core.environment import Environment
+
+
+DEFAULT_PYTHON_CHECK_TIMEOUT = 120
 
 
 class PythonEnvironmentCheckError(RuntimeError):
@@ -34,51 +37,19 @@ class PythonEnvironmentCheck:
     shell: str
     python_executable: str
     python_version: str
-    application_version: str
-    application_path: str
-    hpcflow_version: str
+    application_version: str | None
+    application_path: str | None
+    hpcflow_version: str | None
     imports: tuple[str, ...]
+
+
+def validate_python_check_timeout(timeout: float) -> None:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("The check timeout must be a positive finite number.")
 
 
 def _quote(value: str, shell: str) -> str:
     return shlex.quote(value) if shell == "bash" else "'" + value.replace("'", "''") + "'"
-
-
-def _run(
-    command: list[str], directory: Path, environment: dict[str, str], timeout: float
-) -> tuple[int, str]:
-    with subprocess.Popen(
-        command,
-        cwd=directory,
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    ) as process:
-        try:
-            _, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            # Terminate the probe as well as its shell before deleting temporary files.
-            try:
-                descendants = psutil.Process(process.pid).children(recursive=True)
-            except psutil.NoSuchProcess:
-                descendants = []
-            for child in reversed(descendants):
-                try:
-                    child.kill()
-                except psutil.NoSuchProcess:
-                    pass
-            process.kill()
-            process.communicate()
-            raise PythonEnvironmentCheckError(
-                f"Python environment check timed out after {timeout:g} seconds. "
-                "Check the environment's setup commands or increase --timeout."
-            ) from None
-        assert process.returncode is not None
-        return process.returncode, stderr
 
 
 def check_python_environment(
@@ -88,20 +59,29 @@ def check_python_environment(
     specifiers: Mapping[str, str] | None = None,
     shell: str | None = None,
     modules: Sequence[str] = (),
-    timeout: float = 30,
+    timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT,
+    environment: Environment | None = None,
+    require_application: bool = True,
+    expected_editable_sources: Mapping[str, str] | None = None,
 ) -> PythonEnvironmentCheck:
-    """Run a serial Python probe through a saved environment on this machine.
+    """Run a serial Python probe through an execution environment on this machine.
 
     Executes the environment's configured setup commands and python_script
     executable. No workflow is submitted and no configuration is saved.
     This checks local execution, not batch-node or solver availability.
+    ``environment`` can supply an unregistered candidate for provisioning checks;
+    otherwise select a saved definition by name and specifiers.
+    Set ``require_application=False`` for generic Python roles that only need
+    an interpreter and the specified imports. ``expected_editable_sources`` checks
+    that requested development packages are editable installations from those roots,
+    including their imported module locations and submitting application versions.
     """
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("The check timeout must be a positive finite number.")
+    validate_python_check_timeout(timeout)
     for module in modules:
         if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module):
             raise ValueError(f"Invalid Python module name: {module!r}")
-    environment = app.envs.get(name=name, **(specifiers or {}))
+    if environment is None:
+        environment = app.envs.get(name=name, **(specifiers or {}))
     try:
         executable = environment.executables.get(label="python_script")
     except ValueError as exc:
@@ -136,20 +116,48 @@ def check_python_environment(
         probe = directory / "probe.py"
         result_file = directory / "result.json"
         # Write a result file so activation messages cannot corrupt the response.
+        application_probe = ""
+        if require_application:
+            application_probe = (
+                f"    package = importlib.import_module({app.package_name!r})\n"
+                f"    importlib.import_module({app.module!r})\n"
+                "    import hpcflow\n"
+                "    result.update(application_version=package.__version__, application_path=package.__file__, hpcflow_version=hpcflow.__version__)\n"
+                f"    if package.__version__ != {app.version!r}:\n"
+                f"        raise RuntimeError('Application version mismatch: expected {app.version}, got ' + package.__version__)\n"
+                f"    if hpcflow.__version__ != {engine_version!r}:\n"
+                f"        raise RuntimeError('hpcflow version mismatch: expected {engine_version}, got ' + hpcflow.__version__)\n"
+            )
+        editable_probe = (
+            f"    for package_name, source in {dict(expected_editable_sources or {})!r}.items():\n"
+            "        expected = Path(source).resolve()\n"
+            "        direct = json.loads(metadata.distribution(package_name).read_text('direct_url.json') or '{}')\n"
+            "        url = urlsplit(direct.get('url', ''))\n"
+            "        actual = Path(url2pathname(('//' + url.netloc if url.netloc else '') + url.path)).resolve()\n"
+            "        if not direct.get('dir_info', {}).get('editable') or url.scheme != 'file' or actual != expected:\n"
+            "            raise RuntimeError(f'{package_name} is not installed editable from {expected}')\n"
+            "        canonical = lambda value: re.sub(r'[-_.]+', '-', value).lower()\n"
+            "        modules = [module for module, distributions in metadata.packages_distributions().items() if canonical(package_name) in [canonical(dist) for dist in distributions]]\n"
+            "        fallback = package_name.replace('-', '_')\n"
+            "        if not modules and importlib.util.find_spec(fallback) is not None: modules = [fallback]\n"
+            f"        versions = {{'hpcflow': {engine_version!r}, {app.package_name.replace('_', '-')!r}: {app.version!r}}}\n"
+            "        for module_name in modules:\n"
+            "            module = importlib.import_module(module_name)\n"
+            "            location = getattr(module, '__file__', None)\n"
+            "            locations = [location] if location else list(getattr(module, '__path__', []))\n"
+            "            if not locations or not any(Path(item).resolve().is_relative_to(expected) for item in locations):\n"
+            "                raise RuntimeError(f'{package_name} imports from {locations}, outside {expected}')\n"
+            "            if canonical(package_name) in versions and getattr(module, '__version__', None) != versions[canonical(package_name)]:\n"
+            "                raise RuntimeError(f'Editable {package_name} version mismatch: expected {versions[canonical(package_name)]}, found {getattr(module, \"__version__\", None)}')\n"
+        )
         probe.write_text(
-            "import importlib, json, platform, sys\nfrom pathlib import Path\n"
-            "result = {'ok': False}\ntry:\n"
-            f"    package = importlib.import_module({app.package_name!r})\n"
-            f"    importlib.import_module({app.module!r})\n"
-            "    import hpcflow\n"
-            "    result.update(python_executable=sys.executable, python_version=platform.python_version(),\n"
-            "                  application_version=package.__version__, application_path=package.__file__,\n"
-            "                  hpcflow_version=hpcflow.__version__)\n"
-            f"    if package.__version__ != {app.version!r}:\n"
-            f"        raise RuntimeError('Application version mismatch: expected {app.version}, got ' + package.__version__)\n"
-            f"    if hpcflow.__version__ != {engine_version!r}:\n"
-            f"        raise RuntimeError('hpcflow version mismatch: expected {engine_version}, got ' + hpcflow.__version__)\n"
-            f"    for module in {list(modules)!r}: importlib.import_module(module)\n"
+            "import importlib, importlib.util, json, platform, re, sys\nfrom pathlib import Path\n"
+            "from importlib import metadata\nfrom urllib.parse import urlsplit\nfrom urllib.request import url2pathname\n"
+            "result = {'ok': False, 'application_version': None, 'application_path': None, 'hpcflow_version': None}\ntry:\n"
+            "    result.update(python_executable=sys.executable, python_version=platform.python_version())\n"
+            + application_probe
+            + editable_probe
+            + f"    for module in {list(modules)!r}: importlib.import_module(module)\n"
             "    result['ok'] = True\n"
             "except Exception as error:\n"
             "    result['error'] = type(error).__name__ + ': ' + str(error)\n"
@@ -182,30 +190,21 @@ def check_python_environment(
             raise PythonEnvironmentCheckError(
                 "Unresolved placeholders in the python_script command."
             )
-        if shell_name == "bash":
-            contents = (
-                "set -e\n" + "\n".join(environment.setup or ()) + "\n" + command + "\n"
-            )
-            suffix = ".sh"
-        else:
-            guard = "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n"
-            contents = "$ErrorActionPreference = 'Stop'\n$LASTEXITCODE = 0\n"
-            contents += (
-                guard.join(environment.setup or ())
-                + guard
-                + command
-                + "\nexit $LASTEXITCODE\n"
-            )
-            suffix = ".ps1"
-        launcher = directory / ("check" + suffix)
+        contents = environment_shell_script(shell_name, environment.setup or (), command)
+        launcher = directory / ("check" + shell_interface.JS_EXT)
         launcher.write_text(contents, encoding="utf-8")
         try:
-            returncode, stderr = _run(
+            returncode, _, stderr = run_environment_probe(
                 shell_interface.get_command_file_launch_command(str(launcher)),
                 directory,
                 process_environment,
                 timeout,
             )
+        except subprocess.TimeoutExpired:
+            raise PythonEnvironmentCheckError(
+                f"Python environment check timed out after {timeout:g} seconds. "
+                "Check the environment's setup commands or increase --timeout."
+            ) from None
         except OSError as exc:
             raise PythonEnvironmentCheckError(
                 f"Could not start shell {shell_name!r}: {exc}. Check shells.{shell_name}.defaults."

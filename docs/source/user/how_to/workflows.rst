@@ -8,15 +8,22 @@ Workflow how-tos
 
     .. code-block:: console
 
-        {{ app_package_name }} show -1 --outputs
-        {{ app_package_name }} show ./workflow_directory --outputs --output-limit 500
+        {{ app_package_name }} workflow -- -1 show-outputs
+        {{ app_package_name }} workflow ./workflow_directory show-outputs --limit 500
+        {{ app_package_name }} workflow 12 show-outputs --output damask_log --full
+        {{ app_package_name }} workflow 12 show-outputs --output damask_log.version_info --full
 
     This view reads saved results without querying schedulers or updating submission
     status. Select one workflow by local ID, registered name or path. ``-1`` selects
     the most recently submitted registered workflow. Rows identify the task,
     element, last non-skipped iteration, output name and value. Unset values display
     as ``<unset>``; a stored ``None`` remains ``None``. At most 100 rows are shown
-    unless ``--output-limit`` is increased.
+    unless ``--limit`` is increased. Use ``--output`` to filter by exact output
+    name or select a nested value with a dot-delimited path. Use zero-based
+    indices for lists (for example, ``damask_log.increments.0.time``).
+    ``<missing path>`` means the output is set but does not contain that value.
+    Add ``--full`` to expand the selection. Large NumPy arrays may still be
+    abbreviated.
 
     Scalar floats display up to 12 significant digits; the stored precision is
     unchanged. Small lists are abbreviated when needed, large ordinary arrays show
@@ -30,7 +37,8 @@ Workflow how-tos
         {{ app_package_name }} go TEMPLATE --follow
 
     ``--follow`` streams stdout and stderr and waits for execution to finish. Stored
-    output parameters remain available through ``show --outputs`` afterwards.
+    output parameters remain available through ``workflow WORKFLOW_REF show-outputs``
+    afterwards.
 
 Generating a persistent workflow from a workflow template
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -507,3 +515,41 @@ Inspect individual action runs
     .. code-block:: python
 
         workflow.show_runs(state="error")
+
+
+Inspect recorded Python environment versions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. jinja:: first_ctx
+
+    By default, submissions capture the Python distributions of each environment
+    once per jobscript. This is controlled by the ``record_env_versions`` config
+    item, and can be overridden with ``--no-record-env-versions`` (or
+    ``record_env_versions=False``). Use ``show-env-versions`` to inspect them:
+
+    .. code-block:: console
+
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --run-id 12 --package "numpy,scipy"
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --sub 0 --js 1 --dists
+        {{ app_package_name }} workflow WORKFLOW_REF show-env-versions --json
+
+    By default, the command prints one row per jobscript and environment. ``--dists``
+    lists the distributions of each selected inventory with their source: a Git
+    commit, or an editable checkout with its commit and whether it had uncommitted
+    changes. ``--package`` filters distributions by comma-separated names or
+    shell-style patterns and implies ``--dists``. Select inventories with ``--sub``,
+    ``--js`` and ``--env``, or with ``--run-id`` for the environment of a run.
+    For array jobscripts, the inventory is sampled from array task 1 only.
+
+    Add ``--check-provisioning`` to compare installed package versions and editable
+    source revisions with the saved provisioning record. Isolated UV environments
+    also report packages absent from the lock/application records. This is not a
+    complete installation-time package snapshot; environments without a complete
+    lock are reported as partial or not comparable.
+
+    The same inspection is available in Python:
+
+    .. code-block:: python
+
+        workflow.show_environment_versions(run_id=12, packages="numpy,scipy")

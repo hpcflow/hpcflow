@@ -118,11 +118,17 @@ DEFAULT_CONFIG: DefaultConfiguration = {
         "show_columns": ["id", "name", "status", "actions"],
         "show_list_columns": ["id", "name", "submission", "submit", "status", "path"],
         "move_scratch_to_workflow": True,
+        "check_envs": True,
+        "record_env_versions": True,
     },
 }
 
 #: Settings that use their default configuration value when omitted.
-DEFAULTED_CONFIG_KEYS = ["move_scratch_to_workflow"]
+DEFAULTED_CONFIG_KEYS = [
+    "move_scratch_to_workflow",
+    "check_envs",
+    "record_env_versions",
+]
 
 
 @dataclass

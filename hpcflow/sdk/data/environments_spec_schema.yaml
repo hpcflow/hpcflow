@@ -3,7 +3,7 @@ rules:
     condition:
       {
         value.allowed_keys:
-          [name, setup, executables, specifiers, doc, _hash_value, setup_label, secrets],
+          [name, setup, executables, specifiers, doc, _hash_value, setup_label, secrets, provisioning, site],
       }
   - path: [setup]
     condition:

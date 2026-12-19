@@ -1967,6 +1967,7 @@ class PersistentStore(
         scheduler_name: str | None = None,
         scheduler_job_ID: str | None = None,
         process_ID: int | None = None,
+        runtime_environment_versions: dict[str, dict[str, Any]] | None = None,
         save: bool = True,
     ):
         """
@@ -1991,6 +1992,8 @@ class PersistentStore(
             entry["shell_name"] = shell_name
         if scheduler_name:
             entry["scheduler_name"] = scheduler_name
+        if runtime_environment_versions is not None:
+            entry["runtime_environment_versions"] = runtime_environment_versions
         if scheduler_job_ID or process_ID:
             entry["scheduler_job_ID"] = scheduler_job_ID
         if process_ID or scheduler_job_ID:

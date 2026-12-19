@@ -10,6 +10,7 @@ import copy
 import enum
 import json
 import shutil
+import sys
 from functools import wraps
 from importlib import resources, import_module
 import os
@@ -31,6 +32,7 @@ from fsspec.core import url_to_fs  # type: ignore
 from fsspec.implementations.local import LocalFileSystem  # type: ignore
 
 from hpcflow import __version__
+from hpcflow.sdk.environment_checks import DEFAULT_PYTHON_CHECK_TIMEOUT
 from hpcflow.sdk.core.utils import (
     read_YAML_str,
     read_YAML_file,
@@ -46,7 +48,12 @@ from hpcflow.sdk.core.utils import (
 from hpcflow.sdk import sdk_classes, sdk_funcs, get_SDK_logger
 from hpcflow.sdk.config import Config, ConfigFile
 from hpcflow.sdk.core import ALL_TEMPLATE_FORMATS
-from hpcflow.sdk.utils.envs import get_env_py_exe, norm_env_setup
+from hpcflow.sdk.utils.envs import (
+    get_env_py_exe,
+    get_python_executables,
+    norm_env_setup,
+    python_path_setup,
+)
 from hpcflow.sdk.utils.files import (
     copy_file_or_dir,
     delete_file_or_dir,
@@ -75,9 +82,11 @@ from hpcflow.sdk.core.errors import (
     EnvironmentNotFound,
     CannotRemoveBuiltinEnvironment,
 )
+from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
 from hpcflow.sdk.core.warnings import DeprecationWarning_, batch_warnings
 
 if TYPE_CHECKING:
+    from hpcflow.sdk.environments.provisioners.base import EnvironmentProvisioner
     from .environment_checks import PythonEnvironmentCheck
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from logging import Logger
@@ -268,8 +277,11 @@ if TYPE_CHECKING:
             status: bool = True,
             quiet: bool = False,
             timeit: bool = False,
+            record_env_versions: bool | None = None,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool | None = None,
+            warn_on_validation_failure: Sequence[str] = (),
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _MakeAndSubmitDemoWorkflow(Protocol):
@@ -306,6 +318,9 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool | None = None,
+            warn_on_validation_failure: Sequence[str] = (),
+            record_env_versions: bool | None = None,
         ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow: ...
 
     class _SubmitWorkflow(Protocol):
@@ -324,6 +339,8 @@ if TYPE_CHECKING:
             timeit: bool = False,
             follow: bool = False,
             delete: bool = False,
+            check_envs: bool | None = None,
+            warn_on_validation_failure: Sequence[str] = (),
         ) -> Mapping[int, Sequence[int]] | None: ...
 
     class _Cancel(Protocol):
@@ -506,6 +523,15 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         Directory for Jinja templates.
     workflows_dir:
         Directory for workflows.
+    env_implementations_dir:
+        Package-relative directory containing the built-in provisioning catalogue.
+    env_implementation_classes:
+        Application-scoped implementation class registrations. Catalogue ``type``
+        selectors refer to these names; registrations can extend or override defaults.
+    env_check_validators:
+        Application-scoped validators for structured provisioning check commands.
+    environment_name_suffix:
+        Optional legacy suffix ignored when matching environment names.
     data_manifest_dir:
         Directory that contains JSON manifest files for the demonstration data
         ("data.json") and built-in program data ("programs.json").
@@ -537,6 +563,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         (e.g. "zarr", "json") and a dictionary of additional parameter decoders.
     remote_import_dir:
         fsspec-compatible base URL for remote configuration and environment imports.
+    site_profiles_dir:
+        fsspec-compatible directory containing ``SITE/config.yaml`` and
+        ``SITE/environments.yaml`` for the setup command.
     """
 
     _known_subs_file_name: ClassVar = "known_submissions.txt"
@@ -568,6 +597,19 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         encoders: Callable | None = None,
         decoders: Callable | None = None,
         remote_import_dir: str | None = None,
+        env_implementations_dir: str = "data.environments",
+        env_implementation_classes: (
+            Mapping[str, type[EnvironmentProvisioner]] | None
+        ) = None,
+        env_check_validators: (
+            Mapping[
+                str,
+                Callable[[str, Mapping[str, str]], Mapping[str, Any]],
+            ]
+            | None
+        ) = None,
+        environment_name_suffix: str | None = None,
+        site_profiles_dir: str | None = None,
     ):
         SDK_logger.info(f"Generating {self.__class__.__name__} {name!r}.")
 
@@ -589,6 +631,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         self.config_options = config_options
         #: Base URL for remote configuration and environment imports.
         self.remote_import_dir = remote_import_dir
+        #: Directory of site profiles used by setup, separate from remote imports.
+        self.site_profiles_dir = site_profiles_dir
+        #: Package-relative directory containing built-in environment recipes and locks.
+        self.env_implementations_dir = env_implementations_dir
+        self.env_implementation_classes = dict(env_implementation_classes or {})
+        self.env_check_validators = dict(env_check_validators or {})
+        self.environment_name_suffix = environment_name_suffix
         #: Arguments for pytest.
         self.pytest_args = pytest_args
         #: Directory for scripts.
@@ -663,6 +712,26 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         # config is loaded):
         self._compact_formatter = self.CompactProblemFormatter()
         self._compact_formatter.enable()
+
+    def canonical_environment_name(self, name: str) -> str:
+        """Return the equivalent preferred spelling of an environment name."""
+        suffix = self.environment_name_suffix
+        if suffix:
+            while name.endswith(suffix) and len(name) > len(suffix):
+                name = name[: -len(suffix)]
+        return name
+
+    def environment_name_key(self, name: str, values: Mapping[str, Any]) -> str | None:
+        """Find the unique key equivalent to an environment name."""
+        canonical = self.canonical_environment_name(name)
+        matches = [
+            key for key in values if self.canonical_environment_name(key) == canonical
+        ]
+        if len(matches) > 1:
+            raise ObjectListMultipleMatchError(
+                f"Multiple equivalent environment names match {name!r}: {matches!r}."
+            )
+        return matches[0] if matches else None
 
     @property
     def ElementActionRun(self) -> type[ElementActionRun]:
@@ -1593,6 +1662,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_env_versions
+            Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -1693,6 +1765,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_env_versions
+            Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -1970,7 +2045,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 for env_j in read_YAML_file(e_path):
                     for b_idx, builtin_env in enumerate(list(builtin_envs)):
                         # overwrite builtin envs with user-supplied:
-                        if builtin_env["name"] == env_j["name"]:
+                        if self.canonical_environment_name(
+                            builtin_env["name"]
+                        ) == self.canonical_environment_name(env_j["name"]):
                             builtin_envs.pop(b_idx)
                     envs.append(env_j)
                     env_file_paths[
@@ -3184,8 +3261,11 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_env_versions: bool | None = None,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3259,6 +3339,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3286,6 +3373,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_env_versions
+            Capture Python package inventories once per jobscript at execution time.
+            If not set, use the ``record_env_versions`` config item (default True).
 
         Returns
         -------
@@ -3323,6 +3413,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3330,6 +3422,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_env_versions=record_env_versions,
         )
         if return_idx:
             return (wk, submitted_js)
@@ -3507,6 +3600,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
+        record_env_versions: bool | None = None,
     ) -> tuple[_Workflow, Mapping[int, Sequence[int]]] | _Workflow:
         """
         Generate and submit a new {app_name} workflow from a file or string containing a
@@ -3577,6 +3673,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3639,6 +3742,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=True,
             tasks=tasks,
@@ -3646,6 +3751,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_env_versions=record_env_versions,
         )
         if return_idx:
             return (wk, submitted_js)
@@ -3665,6 +3771,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
     ) -> Mapping[int, Sequence[int]] | None:
         """
         Submit an existing {app_name} workflow.
@@ -3690,6 +3798,13 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modifications to the jobscript to be made.
         wait:
             Whether to wait for the submission to complete.
+        check_envs:
+            Run available environment checks locally before any jobs launch.
+            Unsupported environments are reported; no provisioning is performed.
+            If not set, use the ``check_envs`` config item (default True).
+        warn_on_validation_failure:
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow:
             Follow direct jobscript stdout and stderr until completion. Implies `wait`.
             Non-direct schedulers are not supported.
@@ -3726,6 +3841,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 wait=wait,
                 follow=follow,
                 delete=delete,
+                check_envs=check_envs,
+                warn_on_validation_failure=warn_on_validation_failure,
                 return_idx=True,
                 tasks=tasks,
                 quiet=quiet,
@@ -3738,6 +3855,8 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             modify_js=modify_js,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
         )
         return None
 
@@ -4020,25 +4139,27 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             env, env_source_file=env_source_file, file_name=file_name, replace=replace
         )
 
-    def __get_envs(
+    def _get_envs(
         self,
         id: int | list[int] | None = None,
         *,
         name: str | None = None,
         specifiers: Mapping[str, Any] | None = None,
         label: str | None = None,
+        method: str | None = None,
     ) -> list[_Environment]:
         """
         Retrieve Environment objects using either a local ID (index within the app `envs`
-        list, sorted by name and then specifiers), a name, or a label (and potentially,
-        specifiers).
+        list, sorted by name and then specifiers), a name, a label, or a provisioning
+        method (and potentially, specifiers).
 
-        Multiple environments may be returned only if `label` is specified.
+        An ID list, label, or provisioning method can select multiple environments.
         """
         specifiers = specifiers or {}
-        if sum(arg is not None for arg in (id, name, label)) != 1:
+        if sum(arg is not None for arg in (id, name, label, method)) != 1:
             raise ValueError(
-                "Specify either `id`, `label` or `name` (and optionally, `specifiers`)."
+                "Specify one of `id`, `label`, `name` or `method` "
+                "(and optionally, `specifiers`)."
             )
         if id is not None and specifiers:
             raise ValueError(
@@ -4055,8 +4176,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         if name is not None:
             try:
                 return [self.envs.get(name=name, **specifiers)]
+            except ObjectListMultipleMatchError:
+                raise
             except ValueError:
                 raise EnvironmentNotFound(self, name=name, specifiers=specifiers)
+        if method is not None:
+            return [
+                env
+                for env in self.envs
+                if env.provisioning_method == method
+                and all(
+                    key in env.specifiers and env.specifiers[key] == value
+                    for key, value in specifiers.items()
+                )
+            ]
         return [
             env
             for env in self.envs
@@ -4104,13 +4237,17 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: Mapping[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ):
         """
-        Remove an environment identified by its name and specifiers, or remove all
-        environments with a particular setup label and specifiers.
+        Remove an environment identified by its name and specifiers, or remove
+        environments matching a setup label or provisioning method.
 
         """
-        envs = self.__get_envs(id=id, name=name, label=label, specifiers=specifiers)
+        envs = self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        )
         updated = self._remove_envs_from_files(envs)
         num_envs = len(envs)
         print(
@@ -4118,6 +4255,25 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             f"from file{'s' if len(updated) > 1 else ''}: "
             f"{', '.join(str(path) for path in updated)}."
         )
+
+    def _remove_all_local_envs(self, confirm: Callable[[list[Path]], None]) -> None:
+        """Clear loaded environment definition files inside the app config directory."""
+        config_dir = self.config.config_directory.resolve()
+        local_sources = {
+            path
+            for source in self.config.environment_sources
+            if (path := source.resolve()).is_relative_to(config_dir)
+        }
+        sources = [path for path in sorted(local_sources) if read_YAML_file(path)]
+        if not sources:
+            print("No local environment definitions to remove.")
+            return
+
+        confirm(sources)
+        for path in sources:
+            self.__update_env_source_file(path, [], typ="rt")
+        self._load_template_components("environments")
+        print("Removed all local environment definitions.")
 
     def save_env(
         self,
@@ -4152,10 +4308,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         env_source = env_source_file or self.config.get("config_directory").joinpath(
             file_name
         )
-        if env in self.envs:
+        matches = [
+            item
+            for item in self.envs.get_all(name=env.name)
+            if item.specifiers == env.specifiers
+        ]
+        if len(matches) > 1:
+            raise ObjectListMultipleMatchError(
+                f"Multiple equivalent environments match {env.name!r} "
+                f"with specifiers {env.specifiers!r}."
+            )
+        if matches:
             if replace:
                 print(f"Replacing existing environment: {env.name} {env.specs_fmt}.")
-                self.remove_env(name=env.name, specifiers=env.specifiers)
+                self._remove_envs_from_files(matches)
             else:
                 raise EnvironmentAlreadyExists(env)
         assert isinstance(env_source, Path)
@@ -4198,6 +4364,20 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             return str(import_dir.joinpath(*relative_path.split("/")))
         return f"{import_dir.rstrip('/')}/{relative_path}"
 
+    def provision_environments(
+        self, source: str | Path = "builtin://catalogue.yaml", **options: Any
+    ) -> list[dict[str, Any]]:
+        """Plan or provision execution environments from a site-owned manifest."""
+        from hpcflow.sdk.environments import provision_environments
+
+        return provision_environments(self, source, **options)
+
+    def setup_site(self, site: str, **options: Any) -> dict[str, Any]:
+        """Import site configuration and apply its environment implementation preferences."""
+        from hpcflow.sdk.environments import setup_site
+
+        return setup_site(self, site, **options)
+
     def import_env_from_file(
         self,
         file_path: str | Path,
@@ -4229,7 +4409,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             definition
             for definition in definitions
             if isinstance(definition, dict)
-            and definition.get("name") == name
+            and isinstance(definition.get("name"), str)
+            and self.canonical_environment_name(definition["name"])
+            == self.canonical_environment_name(name)
             and isinstance(definition.get("specifiers") or {}, dict)
             and all(
                 (definition.get("specifiers") or {}).get(key) == value
@@ -4311,19 +4493,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             raise ValueError("No Python environments to set up!")
         shell = shell or DEFAULT_SHELL_NAMES[os.name]
         setup = norm_env_setup(setup)
-        executables = [
-            self.Executable(
-                label="python_script",
-                instances=[
-                    self.ExecutableInstance(
-                        command=(f'{get_env_py_exe(shell)} "<<script_path>>" <<args>>'),
-                        num_cores=1,
-                        parallel_mode=None,
-                    ),
-                ],
-            ),
-        ]
+        executables = get_python_executables(self, get_env_py_exe(shell))
         setup = self.get_env_setup(shell) if use_current else setup
+        setup.append(python_path_setup(shell, Path(sys.executable)))
         environments = []
         names_py = ["python"] if python_env else []
         for name in sorted(set([*names_py, *(names if names else [])])):
@@ -4342,14 +4514,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 # Check every requested environment before writing any of them.
                 # Environment equality ignores secrets, so compare those explicitly.
                 for env in environments:
-                    existing = next(
-                        (
-                            item
-                            for item in self.envs
-                            if item.name == env.name and item.specifiers == env.specifiers
-                        ),
-                        None,
-                    )
+                    matches = [
+                        item
+                        for item in self.envs.get_all(name=env.name)
+                        if item.specifiers == env.specifiers
+                    ]
+                    if self.environment_name_suffix and len(matches) > 1:
+                        raise ObjectListMultipleMatchError(
+                            f"Multiple equivalent environments match {env.name!r}."
+                        )
+                    existing = next(iter(matches), None)
                     if existing is not None:
                         explicit_destination = env_source_file
                         if (
@@ -4396,7 +4570,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         specifiers: Mapping[str, str] | None = None,
         shell: str | None = None,
         modules: Sequence[str] = (),
-        timeout: float = 30,
+        timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT,
     ) -> PythonEnvironmentCheck:
         """Verify local Python execution through a configured environment.
 
@@ -4415,33 +4589,63 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
             timeout=timeout,
         )
 
-    def _get_envs_table(self, include_source: bool = True) -> Table:
+    def _get_envs_table(
+        self,
+        include_source: bool = False,
+        *,
+        include_label: bool = False,
+        include_site: bool = False,
+        method: str | None = None,
+    ) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Label"]
+        headers = ["ID", "Name", "Specifiers", "Method", "Fingerprint"]
+        if include_site:
+            headers.append("Site")
+        if include_label:
+            headers.append("Label")
         if include_source:
             headers.append("Source")
         tab = Table(*headers, box=box.SIMPLE)
         for env_idx, env in enumerate(sorted(self.envs)):
-            for row_idx, (key, val) in enumerate((env.specifiers or {"": None}).items()):
-                spec_col = f"{key}: {val}" if key != "" else "-"
-                lab_col = (env.setup_label or "-") if row_idx == 0 else ""
-                src_col = str(env.source_file) or "-" if row_idx == 0 else ""
-                cols = [
-                    str(env_idx),
-                    env.name if row_idx == 0 else "",
-                    spec_col,
-                    lab_col,
-                ]
-                if include_source:
-                    cols.append(src_col)
-                tab.add_row(*cols)
+            if method is not None and env.provisioning_method != method:
+                continue
+            name = self.canonical_environment_name(env.name)
+            specifiers = ", ".join(f"{key}: {val}" for key, val in env.specifiers.items())
+            cols = [
+                str(env_idx),
+                name,
+                specifiers or "-",
+                env.provisioning_method or "-",
+                env.provisioning_fingerprint or "-",
+            ]
+            if include_site:
+                cols.append(env.site or "-")
+            if include_label:
+                cols.append(env.setup_label or "-")
+            if include_source:
+                cols.append(str(env.source_file))
+            tab.add_row(*cols)
         return tab
 
-    def print_envs(self) -> None:
+    def print_envs(
+        self,
+        *,
+        include_source: bool = False,
+        include_label: bool = False,
+        include_site: bool = False,
+        method: str | None = None,
+    ) -> None:
         """
         Print a table of available app environments.
         """
-        Console().print(self._get_envs_table(include_source=True))
+        Console().print(
+            self._get_envs_table(
+                include_source=include_source,
+                include_label=include_label,
+                include_site=include_site,
+                method=method,
+            )
+        )
 
     def show_env(
         self,
@@ -4449,20 +4653,32 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: dict[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ):
         """
         Print one or more environment definitions.
         """
         panels = []
-        for env in self.__get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        ):
             execs = env.executables
             tab = Table(show_header=False, box=None)
             tab.add_column()
             tab.add_column()
             tab.add_row("name", Pretty(env.name))
             tab.add_row("specifiers", Pretty(env.specifiers))
+            tab.add_row("site", env.site or "-")
             tab.add_row("label", Pretty(env.setup_label))
+            tab.add_row("fingerprint", env.provisioning_fingerprint or "-")
             tab.add_row("source", str(env.source_file))
+            if env.provisioning is not None:
+                tab.add_row(
+                    "",
+                    "Managed by provisioning. Use `env provision --replace` "
+                    "instead of editing this file.",
+                )
             tab.add_row("setup", "\n".join(env.setup or []) or "-")
             tab.add_row("executables:", "-" if not execs else "")
             if execs:
@@ -4497,12 +4713,16 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         name: str | None = None,
         label: str | None = None,
         specifiers: dict[str, Any] | None = None,
+        *,
+        method: str | None = None,
     ) -> tuple[Any]:
         """
         Retrieve the value of a particular attribute for one or more environments.
         """
         out = []
-        for env in self.__get_envs(id=id, name=name, label=label, specifiers=specifiers):
+        for env in self._get_envs(
+            id=id, name=name, label=label, specifiers=specifiers, method=method
+        ):
             out.append(getattr(env, attribute))
         return tuple(out)
 

@@ -3,18 +3,25 @@ Command line interface implementation.
 """
 
 from __future__ import annotations
+from collections.abc import Iterator
 import contextlib
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import click
 from colorama import init as colorama_init
 from termcolor import colored  # type: ignore
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
+from rich import box
+from rich.console import Console
 from rich.pretty import pprint
+from rich.table import Table
+from rich.text import Text
 
 from hpcflow import __version__, _app_name
 from hpcflow.sdk.config.cli import get_config_CLI
@@ -23,6 +30,7 @@ from hpcflow.sdk.core import utils
 from hpcflow.sdk.core.enums import EARStatus
 from hpcflow.sdk.core.execute import Executor
 from hpcflow.sdk.demo.cli import get_demo_software_CLI, get_demo_workflow_CLI
+from hpcflow.sdk.environment_checks import DEFAULT_PYTHON_CHECK_TIMEOUT
 from hpcflow.sdk.cli_common import (
     format_option,
     path_option,
@@ -38,6 +46,10 @@ from hpcflow.sdk.cli_common import (
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
+    warn_on_validation_failure_option,
+    check_warn_on_validation_failure,
+    record_env_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -92,9 +104,10 @@ from hpcflow.sdk.submission.submission import Submission
 from hpcflow.sdk.submission.schedulers.sge import SGEPosix
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from rich.status import Status
     from typing import Literal
     from .app import BaseApp
+    from .core.environment import Environment
 
 #: Standard option
 string_option = click.option(
@@ -282,6 +295,8 @@ def _make_API_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -289,6 +304,7 @@ def _make_API_CLI(app: BaseApp):
     @cancel_opt
     @submit_status_opt
     @submit_quiet_opt
+    @record_env_versions_option
     @timeit_exec_opt
     @modify_js_opt
     def make_and_submit_workflow(
@@ -321,6 +337,9 @@ def _make_API_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: tuple[str, ...] = (),
+        record_env_versions: bool | None = None,
     ):
         """Generate and submit a new {app_name} workflow.
 
@@ -331,6 +350,7 @@ def _make_API_CLI(app: BaseApp):
         # TODO: allow submitting a persistent workflow via this command?
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = app.make_and_submit_workflow(
             template_file_or_str=template_file_or_str,
             is_string=string,
@@ -353,6 +373,8 @@ def _make_API_CLI(app: BaseApp):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,
@@ -360,6 +382,7 @@ def _make_API_CLI(app: BaseApp):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_env_versions=record_env_versions,
         )
         if print_idx:
             assert isinstance(out, tuple)
@@ -615,6 +638,8 @@ def _make_workflow_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -640,15 +665,20 @@ def _make_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: tuple[str, ...] = (),
     ):
         """Submit the workflow."""
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = wf.submit(
             JS_parallelism=js_parallelism,
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             modify_js=modify_js,
             return_idx=True,
@@ -722,6 +752,7 @@ def _make_workflow_CLI(app: BaseApp):
     @min_jobscripts_opt
     @submit_status_opt
     @timeit_exec_opt
+    @record_env_versions_option
     @_pass_workflow
     def add_submission(
         wf: Workflow,
@@ -731,6 +762,7 @@ def _make_workflow_CLI(app: BaseApp):
         min_jobscripts=True,
         status=True,
         timeit=False,
+        record_env_versions=None,
     ):
         """Add a new submission to the workflow, but do not submit."""
         wf.add_submission(
@@ -740,6 +772,7 @@ def _make_workflow_CLI(app: BaseApp):
             min_jobscripts=min_jobscripts,
             status=status,
             timeit=timeit,
+            record_env_versions=record_env_versions,
         )
 
     @workflow.command(name="wait")
@@ -955,6 +988,103 @@ def _make_workflow_CLI(app: BaseApp):
             state=state,
             **{name: value for name, value in options.items() if value is not None},
         )
+
+    @workflow.command(name="show-outputs")
+    @click.option(
+        "--output", "output_name", help="Select an output name or dot-delimited path."
+    )
+    @click.option(
+        "--full", is_flag=True, help="Expand selected values instead of previewing them."
+    )
+    @click.option(
+        "--limit",
+        type=click.IntRange(min=1),
+        default=100,
+        show_default=True,
+        help="Maximum number of matching rows.",
+    )
+    @_pass_workflow
+    def show_outputs(
+        wf: Workflow, output_name: str | None, full: bool, limit: int
+    ) -> None:
+        """Show saved output parameters without querying the scheduler."""
+        from rich.console import Console
+        from hpcflow.sdk.monitoring.outputs import output_table
+
+        if full and output_name is None:
+            raise click.UsageError("--full requires --output.")
+        try:
+            table = output_table(wf, limit=limit, output_name=output_name, full=full)
+        except (OSError, ValueError) as error:
+            raise click.ClickException(str(error)) from error
+        Console().print(table)
+
+    @workflow.command(name="show-env-versions")
+    @click.option(
+        "--sub", "submission_idx", type=click.IntRange(min=0), help="Submission index."
+    )
+    @click.option(
+        "--js",
+        "jobscript_idx",
+        type=click.IntRange(min=0),
+        help="Jobscript index within each selected submission.",
+    )
+    @click.option("--env", "environment", help="Environment name.")
+    @click.option(
+        "--run-id",
+        type=click.IntRange(min=0),
+        help="Select the environment observation for this run's jobscript.",
+    )
+    @click.option(
+        "-d",
+        "--dists",
+        "distributions",
+        is_flag=True,
+        help="List the distributions in each selected inventory.",
+    )
+    @click.option(
+        "-p",
+        "--package",
+        "packages",
+        help="Only list these distributions: comma-separated names or patterns (numpy,damask*). Implies --dists.",
+    )
+    @click.option(
+        "--check-provisioning",
+        is_flag=True,
+        help="Compare installed packages with the saved provisioning record.",
+    )
+    @click.option("--json", "as_json", is_flag=True, help="Print JSON instead of tables.")
+    @_pass_workflow
+    def show_env_versions(
+        wf: Workflow,
+        submission_idx: int | None,
+        jobscript_idx: int | None,
+        environment: str | None,
+        run_id: int | None,
+        distributions: bool,
+        packages: str | None,
+        check_provisioning: bool,
+        as_json: bool,
+    ):
+        """Show Python environment inventories recorded at jobscript start.
+
+        Inventories are recorded for submissions made with --record-env-versions,
+        which is the default. Without --dists, print one row per jobscript
+        observation of an environment.
+        """
+        try:
+            wf.show_environment_versions(
+                submission_idx=submission_idx,
+                jobscript_idx=jobscript_idx,
+                environment=environment,
+                run_id=run_id,
+                distributions=distributions,
+                packages=packages,
+                check_provisioning=check_provisioning,
+                as_json=as_json,
+            )
+        except ValueError as error:
+            raise click.UsageError(str(error)) from error
 
     @workflow.command(name="show-all-status")
     @_pass_workflow
@@ -1250,6 +1380,23 @@ def _make_internal_CLI(app: BaseApp):
             jobscript_idx=jobscript_idx,
         )
 
+    @workflow.command(name="record-python-environments")
+    @_pass_workflow
+    @click.argument("submission_idx", type=click.INT)
+    @click.argument("jobscript_idx", type=click.INT)
+    def record_python_environments(
+        wf: Workflow,
+        submission_idx: int,
+        jobscript_idx: int,
+    ) -> None:
+        """Capture and save Python inventories for a jobscript."""
+        try:
+            wf._record_python_environments(submission_idx, jobscript_idx)
+        except OSError as exc:
+            click.echo(
+                f"Warning: failed to save runtime Python inventory: {exc}", err=True
+            )
+
     @workflow.command()
     @_pass_workflow
     @click.pass_context
@@ -1436,18 +1583,6 @@ def _make_show_CLI(app: BaseApp):
         expose_value=False,
         callback=show_legend_callback,
     )
-    @click.option(
-        "--outputs",
-        is_flag=True,
-        help="Show saved output parameters of one workflow; no scheduler query.",
-    )
-    @click.option(
-        "--output-limit",
-        type=click.IntRange(min=1),
-        default=100,
-        show_default=True,
-        help="Maximum rows in the --outputs table.",
-    )
     def show(
         workflow_ref,
         latest_submission: bool,
@@ -1467,8 +1602,6 @@ def _make_show_CLI(app: BaseApp):
         status: bool,
         include_missing: bool,
         view: str | None,
-        outputs: bool,
-        output_limit: int,
     ):
         """Show active and recent submissions for WORKFLOW_REF (ID, name, or path).
 
@@ -1481,31 +1614,6 @@ def _make_show_CLI(app: BaseApp):
             if workflow_ref is not None:
                 raise click.UsageError("Specify WORKFLOW_REF or -1, not both.")
             workflow_ref = "-1"
-        if outputs:
-            if workflow_ref is None:
-                raise click.UsageError(
-                    "Specify a workflow reference or -1 with --outputs."
-                )
-            if (
-                list_only
-                or use_cache
-                or columns is not None
-                or template_names
-                or view
-                or full
-            ):
-                raise click.UsageError(
-                    "--outputs cannot be combined with status view, list, cache, or column options."
-                )
-            from rich.console import Console
-            from hpcflow.sdk.monitoring.outputs import output_table
-
-            try:
-                path = app._resolve_workflow_reference(str(workflow_ref), ref_type)
-                Console().print(output_table(app.Workflow(path), limit=output_limit))
-            except (OSError, ValueError) as error:
-                raise click.ClickException(str(error)) from error
-            return
         try:
             resolve_view(
                 view,
@@ -2285,6 +2393,273 @@ def __parse_multi_int_arg(lst: str) -> int | list[int]:
         return [int(item) for item in lst.split(",")]
 
 
+def _editable_options(function):
+    function = click.option(
+        "--wheel",
+        "wheels",
+        multiple=True,
+        type=click.Path(exists=True, dir_okay=False, path_type=Path),
+        help="Install a matching application/SDK candidate wheel; repeat for both packages.",
+    )(function)
+    return click.option(
+        "--editable",
+        multiple=True,
+        type=click.Path(exists=True, file_okay=False, path_type=Path),
+        help="Install a local Python project editable in UV or micromamba environments; repeat for multiple projects (mutable development mode).",
+    )(function)
+
+
+_python_check_timeout_option = click.option(
+    "--timeout",
+    "python_check_timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    help=(
+        "Seconds allowed for each UV or micromamba Python verification probe "
+        f"(default: {DEFAULT_PYTHON_CHECK_TIMEOUT:g})."
+    ),
+)
+
+
+@contextlib.contextmanager
+def _provisioning_cli_output(
+    app: BaseApp,
+    root: Path | None,
+    *,
+    dry_run: bool,
+    as_json: bool,
+    show_log: bool,
+    status: str,
+) -> Iterator[tuple[str | None, Status | None]]:
+    from hpcflow.sdk.environments.provisioners.base import capture_provisioning_output
+
+    if dry_run:
+        output = (
+            contextlib.redirect_stdout(sys.stderr)
+            if as_json
+            else contextlib.nullcontext()
+        )
+        with output:
+            yield None, None
+        return
+
+    managed = (
+        root.expanduser().resolve()
+        if root is not None
+        else (app.user_data_dir / "provisioning")
+    )
+    log_dir = managed / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w+",
+        encoding="utf-8",
+        errors="replace",
+        newline="\n",
+        buffering=1,
+        dir=log_dir,
+        prefix="provision-",
+        suffix=".log",
+        delete=False,
+    ) as log:
+        progress: contextlib.AbstractContextManager[Status | None] = (
+            contextlib.nullcontext()
+        )
+        stderr = sys.stderr
+        if show_log:
+            click.echo(f"Provisioning log ({log.name}):", err=True)
+        elif not as_json:
+            progress = Console(file=stderr).status(Text(status))
+        with progress as active_status, capture_provisioning_output(
+            log.file, echo=stderr if show_log else None
+        ):
+            yield log.name, active_status
+
+
+def _print_provisioning_table(summary: list[dict[str, Any]]) -> None:
+    table = Table(
+        "Environment",
+        "Specifiers",
+        "Method",
+        "Fingerprint",
+        "Status",
+        "Verified",
+        box=box.SIMPLE,
+        padding=(0, 1, 0, 0),
+        pad_edge=False,
+        show_edge=False,
+    )
+    table.columns[0].overflow = "fold"
+    table.columns[1].overflow = "fold"
+    table.columns[3].no_wrap = True
+    for item in summary:
+        specifiers = ", ".join(
+            f"{key}={value}" for key, value in item["specifiers"].items()
+        )
+        verified = item.get("verified")
+        table.add_row(
+            Text(item["name"]),
+            Text(specifiers or "-"),
+            Text(item["method"]),
+            item["fingerprint"],
+            Text(item.get("status", "planned")),
+            "-" if verified is None else "yes" if verified else "no",
+        )
+    Console().print(table)
+
+
+def _print_provisioning_warnings(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        for warning in item.get("warnings", ()):
+            click.secho(f"Warning: {warning}", fg="yellow", err=True)
+
+
+def _make_site_setup_CLI(app: BaseApp):
+    @click.command("setup")
+    @_editable_options
+    @_python_check_timeout_option
+    @click.argument("site")
+    @click.option(
+        "--profile",
+        type=str,
+        help=(
+            "Use an explicit local or remote profile instead of the app's default site "
+            "profile. Apps without a site profile directory use SITE.yaml from remote imports."
+        ),
+    )
+    @click.option(
+        "--var",
+        "variables",
+        nargs=2,
+        multiple=True,
+        help="Supply a profile or environment recipe variable as NAME VALUE; repeat as needed.",
+    )
+    @click.option(
+        "--dry-run",
+        is_flag=True,
+        help="Resolve the plan without changing configuration or installing environments.",
+    )
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    @click.option("--show-log", is_flag=True, help="Stream the setup log to stderr.")
+    @click.option(
+        "--uv-executable",
+        type=str,
+        help="Use this UV executable instead of the pinned vendored default.",
+    )
+    @click.option(
+        "--micromamba-executable",
+        type=str,
+        help="Use this micromamba executable instead of the pinned vendored default.",
+    )
+    @click.option(
+        "--root",
+        type=click.Path(path_type=Path),
+        help="Persistent directory for provisioned environments, tools and caches.",
+    )
+    @click.option(
+        "--replace",
+        is_flag=True,
+        help="Replace conflicting saved environment definitions after verification.",
+    )
+    @warn_on_validation_failure_option
+    def setup(
+        site,
+        profile,
+        variables,
+        dry_run,
+        as_json,
+        show_log,
+        uv_executable,
+        micromamba_executable,
+        root,
+        replace,
+        editable,
+        wheels,
+        python_check_timeout: float | None,
+        warn_on_validation_failure: tuple[str, ...],
+    ):
+        """Configure a site and provision its selected environments and Python suite."""
+        from hpcflow.sdk.environments import ProvisioningError
+
+        if show_log and dry_run:
+            raise click.UsageError("--show-log cannot be used with --dry-run.")
+        heading = f"Setting up {app.name} for site {site}"
+        log_path = None
+        try:
+            with _provisioning_cli_output(
+                app,
+                root,
+                dry_run=dry_run,
+                as_json=as_json,
+                show_log=show_log,
+                status=f"{heading}...",
+            ) as (log_path, status):
+
+                def update_progress(message: str) -> None:
+                    if status is not None:
+                        status.update(Text(message))
+
+                result = app.setup_site(
+                    site,
+                    editable=editable,
+                    wheels=wheels,
+                    profile=profile,
+                    variables=dict(variables),
+                    dry_run=dry_run,
+                    uv_executable=uv_executable,
+                    micromamba_executable=micromamba_executable,
+                    root=root,
+                    replace=replace,
+                    python_check_timeout=python_check_timeout,
+                    warn_on_validation_failure=warn_on_validation_failure,
+                    on_progress=update_progress if status is not None else None,
+                )
+        except (
+            ProvisioningError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            message = str(exc)
+            if log_path is not None:
+                message += f"\nSee log at {log_path} for details."
+            raise click.ClickException(message) from exc
+        environments = [
+            {key: value for key, value in item.items() if key != "resolution"}
+            for item in result["environments"]
+        ]
+        if as_json:
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.", err=True)
+            click.echo(json.dumps({**result, "environments": environments}, indent=2))
+            return
+        click.echo(
+            f"Site setup plan: {site}" if dry_run else f"Site setup completed: {site}"
+        )
+        click.echo(f"Profile: {result['profile']}")
+        site_revision = result.get("site_revision")
+        if isinstance(site_revision, dict):
+            revision = site_revision.get("reference")
+            commit = site_revision.get("commit")
+            if commit:
+                dirty = " [dirty source]" if site_revision.get("dirty") else ""
+                click.echo(f"Site revision: {revision} ({commit}){dirty}")
+            else:
+                click.echo(f"Site revision: {revision} (commit not resolved)")
+        if log_path is not None:
+            click.echo(f"See log at {log_path} for details.")
+        if result["configuration_only"]:
+            click.echo(
+                "This site profile has no provisioning plan; only configuration is covered."
+            )
+        elif environments:
+            _print_provisioning_table(environments)
+        _print_provisioning_warnings(environments)
+
+    return setup
+
+
 def _make_env_CLI(app: BaseApp):
     """Generate the CLI for managing app environments."""
 
@@ -2293,12 +2668,518 @@ def _make_env_CLI(app: BaseApp):
         """Configure execution environments."""
         pass
 
+    @env.command("provision")
+    @_editable_options
+    @_python_check_timeout_option
+    @click.argument("environment_names", nargs=-1)
+    @click.option(
+        "--source",
+        default="builtin://catalogue.yaml",
+        show_default=True,
+        help="Catalogue or selection manifest (file, URL or builtin:// resource).",
+    )
+    @click.option(
+        "--all",
+        "all_envs",
+        is_flag=True,
+        help="Provision every environment selected by the source.",
+    )
+    @click.option(
+        "--all-python",
+        is_flag=True,
+        help=(
+            "Provision every pure-Python environment selected by the source, sharing "
+            "installations between environments with compatible locks so that the "
+            "fewest installations are created."
+        ),
+    )
+    @click.option(
+        "--use-current",
+        is_flag=True,
+        help=(
+            "Install the locked dependencies into the active virtual or conda "
+            "environment and use it for the selected Python environments. With "
+            "--all-python, environments whose locks conflict with it are provisioned "
+            "in managed environments."
+        ),
+    )
+    @click.option(
+        "--show",
+        "show_choices",
+        is_flag=True,
+        help="List provisionable choices without installing or checking tools.",
+    )
+    @click.option(
+        "--info",
+        "show_info",
+        is_flag=True,
+        help="Show provisioning storage and tool locations without installing anything.",
+    )
+    @click.option(
+        "--remote",
+        is_flag=True,
+        help="Resolve the manifest in the app's remote import directory.",
+    )
+    @click.option(
+        "-n",
+        "--name",
+        "names",
+        multiple=True,
+        help="Provision only these named environments.",
+    )
+    @click.option(
+        "--specifier",
+        "specifiers",
+        nargs=2,
+        multiple=True,
+        help="Select a version/specifier; requires exactly one environment name.",
+    )
+    @click.option(
+        "--method",
+        type=str,
+        help="Use this provisioning method, including application-registered methods.",
+    )
+    @click.option(
+        "--with-method-specifier",
+        is_flag=True,
+        help="Save the selected provisioning method as an environment specifier.",
+    )
+    @click.option("--var", "variables", nargs=2, multiple=True)
+    @click.option("--dry-run", is_flag=True)
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    @click.option(
+        "--show-log",
+        is_flag=True,
+        help="Stream the installer log to stderr while provisioning.",
+    )
+    @click.option("--uv-executable", type=str)
+    @click.option("--micromamba-executable", type=str)
+    @click.option("--root", type=click.Path(path_type=Path))
+    @click.option("--replace", is_flag=True)
+    @warn_on_validation_failure_option
+    def provision(
+        environment_names,
+        all_envs,
+        all_python,
+        use_current,
+        show_choices,
+        show_info,
+        source,
+        remote,
+        names,
+        specifiers,
+        method,
+        with_method_specifier,
+        variables,
+        dry_run: bool,
+        as_json: bool,
+        show_log: bool,
+        uv_executable,
+        micromamba_executable,
+        root: Path | None,
+        replace,
+        editable,
+        wheels,
+        python_check_timeout: float | None,
+        warn_on_validation_failure: tuple[str, ...],
+    ) -> None:
+        """Provision named environments using the built-in catalogue by default.
+
+        Use --source for custom catalogues/selection manifests. --all may require
+        site-specific variables; it never silently skips missing requirements.
+        """
+        from hpcflow.sdk.environments import ProvisioningError
+
+        names = tuple(dict.fromkeys((*environment_names, *names)))
+        if sum((all_envs, all_python, show_choices, show_info)) > 1:
+            raise click.UsageError(
+                "Choose only one of --all, --all-python, --show or --info."
+            )
+        if (all_envs or all_python) and names:
+            raise click.UsageError(
+                "Choose environment names, --all or --all-python, not more than one."
+            )
+        if use_current and (editable or wheels):
+            raise click.UsageError(
+                "--use-current uses the installed application; it cannot be combined "
+                "with --editable or --wheel."
+            )
+        if show_info and (names or variables):
+            raise click.UsageError(
+                "--info describes storage; it does not select environments or variables."
+            )
+        if show_choices and as_json:
+            raise click.UsageError("--json cannot be combined with --show.")
+        if show_log and (dry_run or show_choices or show_info):
+            raise click.UsageError(
+                "--show-log is only available when applying a provisioning plan."
+            )
+        if (show_choices or show_info) and (
+            specifiers
+            or method
+            or with_method_specifier
+            or dry_run
+            or uv_executable
+            or micromamba_executable
+            or replace
+            or editable
+            or wheels
+            or use_current
+            or python_check_timeout is not None
+            or warn_on_validation_failure
+        ):
+            raise click.UsageError(
+                "--show and --info cannot be combined with provisioning options."
+            )
+        if specifiers and len(names) != 1:
+            raise click.BadParameter("--specifier requires exactly one environment name.")
+        if len(dict(specifiers)) != len(specifiers):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        if not names and not (all_envs or all_python or show_choices or show_info):
+            if (
+                specifiers
+                or dry_run
+                or replace
+                or editable
+                or wheels
+                or method
+                or with_method_specifier
+                or show_log
+                or python_check_timeout is not None
+                or warn_on_validation_failure
+            ):
+                raise click.UsageError(
+                    "Choose environment names, --all or --all-python; use --show to "
+                    "list choices."
+                )
+            if use_current:
+                raise click.UsageError(
+                    "Choose environment names or --all-python to use the current "
+                    "environment."
+                )
+            click.echo(click.get_current_context().get_help())
+            return
+        log_path: str | None = None
+        try:
+            if show_info:
+                from hpcflow.sdk.environments.catalogue import provisioning_info
+
+                click.echo(json.dumps(provisioning_info(app, root), indent=2))
+                return
+            if show_choices:
+                from hpcflow.sdk.environments.catalogue import describe_catalogue
+
+                rows = describe_catalogue(
+                    app, source, names=names, variables=dict(variables), remote=remote
+                )
+                table = Table("Environment", "Specifiers", "Default", "Methods")
+                table.columns[0].no_wrap = True
+                table.columns[1].no_wrap = True
+                table.columns[1].overflow = "fold"
+                for row in rows:
+                    methods = ", ".join(
+                        method + ("*" if method not in row["supported_methods"] else "")
+                        for method in row["methods"]
+                    )
+                    table.add_row(
+                        row["name"],
+                        ", ".join(
+                            f"{key}={value}" for key, value in row["specifiers"].items()
+                        )
+                        or "-",
+                        "yes" if row["default"] else "",
+                        methods,
+                    )
+                Console().print(table)
+                if any(
+                    set(row["methods"]) - set(row["supported_methods"]) for row in rows
+                ):
+                    click.echo("* Method declared for another platform.")
+                return
+            with _provisioning_cli_output(
+                app,
+                root,
+                dry_run=dry_run,
+                as_json=as_json,
+                show_log=show_log,
+                status="Provisioning environments...",
+            ) as (log_path, _):
+                result = app.provision_environments(
+                    source,
+                    editable=editable,
+                    wheels=wheels,
+                    remote=remote,
+                    names=names,
+                    requirements={names[0]: dict(specifiers)} if specifiers else None,
+                    method=method,
+                    with_method_specifier=with_method_specifier,
+                    variables=dict(variables),
+                    dry_run=dry_run,
+                    uv_executable=uv_executable,
+                    micromamba_executable=micromamba_executable,
+                    root=root,
+                    replace=replace,
+                    python_only=all_python,
+                    use_current=use_current,
+                    python_check_timeout=python_check_timeout,
+                    warn_on_validation_failure=warn_on_validation_failure,
+                )
+        except (
+            ProvisioningError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            message = str(exc)
+            if log_path is not None:
+                message += f"\nSee log at {log_path} for details."
+            raise click.ClickException(message) from exc
+        summary = [
+            {key: value for key, value in item.items() if key != "resolution"}
+            for item in result
+        ]
+        if as_json:
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.", err=True)
+            click.echo(json.dumps(summary, indent=2))
+            return
+        if not summary:
+            click.echo("No environments selected.")
+            if log_path is not None:
+                click.echo(f"See log at {log_path} for details.")
+            return
+        if dry_run:
+            click.echo("Provisioning plan:")
+        else:
+            count = len(summary)
+            noun = "environment" if count == 1 else "environments"
+            click.echo(f"Provisioning completed successfully for {count} {noun}.")
+            click.echo(f"See log at {log_path} for details.")
+
+        _print_provisioning_table(summary)
+        _print_provisioning_warnings(summary)
+
+    @env.command("status")
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def environment_status(as_json):
+        """Report whether provisioned application environments match this version."""
+        from hpcflow.sdk.environments import environment_status as get_environment_status
+
+        try:
+            results = get_environment_status(app)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(json.dumps(results, indent=2))
+            return
+        if not results:
+            click.echo("No application-verified provisioned environments found.")
+            return
+        for item in results:
+            installed = item["installed_versions"]
+            current = item["current_versions"]
+            versions = "; ".join(
+                (
+                    f"{label} {installed[key]}"
+                    if installed[key] == current[key]
+                    else f"{label} {installed[key] or 'unknown'} -> {current[key]}"
+                )
+                for key, label in (
+                    ("application", app.package_name),
+                    ("hpcflow", "hpcflow"),
+                )
+            )
+            specifiers = ", ".join(
+                f"{key}={value}" for key, value in sorted(item["specifiers"].items())
+            )
+            label = (
+                f'{item["environment"]} [{specifiers}]'
+                if specifiers
+                else item["environment"]
+            )
+            click.echo(f'{item["status"]}: {label} ({versions})')
+            if item["reprovision_command"]:
+                click.echo(f'  Reprovision: {item["reprovision_command"]}')
+                click.echo(f'  Note: {item["note"]}')
+
+    @env.command("clean")
+    @click.option("--root", type=click.Path(path_type=Path))
+    @click.option(
+        "--apply",
+        "apply_changes",
+        is_flag=True,
+        help="Delete unreferenced installations; without this option, only preview.",
+    )
+    @click.option(
+        "--json", "as_json", is_flag=True, help="Print a machine-readable result."
+    )
+    def clean_environments(root, apply_changes, as_json):
+        """Preview or remove unreferenced managed installations in one provisioning root."""
+        from hpcflow.sdk.environments import clean_installations
+
+        try:
+            result = clean_installations(app, root, apply=apply_changes)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(
+                json.dumps(
+                    {"mode": "applied" if apply_changes else "preview", **result},
+                    indent=2,
+                )
+            )
+            return
+        for heading, key in (
+            ("Would remove", "would_remove"),
+            ("Removed", "removed"),
+            ("Retained (registered)", "retained"),
+        ):
+            if result[key]:
+                click.echo(f"{heading}:")
+                for path in result[key]:
+                    click.echo(f"  {path}")
+        if not (result["would_remove"] or result["removed"]):
+            click.echo("No unreferenced installations found.")
+        elif result["would_remove"]:
+            root_arg = f" --root {root}" if root is not None else ""
+            click.echo(
+                f"Preview only; run `{app.package_name} env clean{root_arg} --apply` "
+                "to remove."
+            )
+
+    env_method_option = click.option("--method", help="Select by provisioning method.")
+
     @env.command("list")
-    def list_envs():
+    @env_method_option
+    @click.option("--show-label", is_flag=True, help="Show environment setup labels.")
+    @click.option("--show-site", is_flag=True, help="Show environment site metadata.")
+    @click.option(
+        "--show-source", is_flag=True, help="Show the source for each environment."
+    )
+    def list_envs(
+        show_source: bool, show_label: bool, show_site: bool, method: str | None
+    ) -> None:
         """List available environments."""
-        app.print_envs()
+        app.print_envs(
+            include_source=show_source,
+            include_label=show_label,
+            include_site=show_site,
+            method=method,
+        )
+
+    def select_single_environment(
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+        method: str | None,
+    ) -> Environment:
+        from hpcflow.sdk.core.object_list import ObjectListMultipleMatchError
+
+        specs = dict(specifier)
+        if len(specs) != len(specifier):
+            raise click.BadParameter("Each --specifier key may only be specified once.")
+        if name is not None and {"name", "access_attribute_value"} & specs.keys():
+            raise click.BadParameter("Choose the environment name with --name.")
+        try:
+            environments = app._get_envs(
+                id=id, name=name, label=label, specifiers=specs, method=method
+            )
+        except ObjectListMultipleMatchError as exc:
+            raise click.ClickException(
+                f"{exc} Select an environment with --specifier or its ID from `env list`."
+            ) from exc
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        selector = f"method {method!r}" if method is not None else f"label {label!r}"
+        if not environments:
+            raise click.ClickException(
+                f"No environment matches {selector} and specifiers {specs!r}. "
+                "Use `env list` to see available environments."
+            )
+        if len(environments) > 1:
+            raise click.ClickException(
+                f"The selected {selector} matches more than one environment. "
+                "Select an environment by ID or name."
+            )
+        return environments[0]
+
+    @env.command("repl")
+    @env_method_option
+    @click.argument("id", type=int, required=False)
+    @click.option("-n", "--name", help="Name of a registered environment.")
+    @click.option("-l", "--label", help="Setup label of a registered environment.")
+    @click.option(
+        "-s",
+        "--specifier",
+        nargs=2,
+        multiple=True,
+        help="Select a variant by key and value.",
+    )
+    @click.pass_context
+    def environment_repl(
+        ctx: click.Context,
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+        method: str | None,
+    ) -> None:
+        """Open the interactive interpreter for a single environment.
+
+        Use an ID from `env list`, --name, --label, or --method.
+        """
+        from hpcflow.sdk.utils.envs import run_environment_repl
+
+        environment = select_single_environment(id, name, label, specifier, method)
+        try:
+            code = run_environment_repl(app, environment)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(
+                f"Could not launch REPL for {environment.name!r}: {exc}"
+            ) from exc
+        ctx.exit(128 - code if code < 0 else code)
+
+    @env.command("shell")
+    @env_method_option
+    @click.argument("id", type=int, required=False)
+    @click.option("-n", "--name", help="Name of a registered environment.")
+    @click.option("-l", "--label", help="Setup label of a registered environment.")
+    @click.option(
+        "-s",
+        "--specifier",
+        nargs=2,
+        multiple=True,
+        help="Select a variant by key and value.",
+    )
+    @click.pass_context
+    def environment_shell(
+        ctx: click.Context,
+        id: int | None,
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+        method: str | None,
+    ) -> None:
+        """Open an interactive shell with the environment's setup applied."""
+        from hpcflow.sdk.utils.envs import run_environment_shell
+
+        environment = select_single_environment(id, name, label, specifier, method)
+        try:
+            code = run_environment_shell(app, environment)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(
+                f"Could not open a shell for {environment.name!r}: {exc}"
+            ) from exc
+        ctx.exit(128 - code if code < 0 else code)
 
     @env.command("show")
+    @env_method_option
     @click.argument("id", required=False)
     @click.option("-n", "--name")
     @click.option("-l", "--label")
@@ -2308,16 +3189,19 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ):
         """Show an environment definition."""
         app.show_env(
             id=__parse_multi_int_arg(id) if id else None,
             name=name,
             label=label,
+            method=method,
             specifiers={k: v for (k, v) in specifier},
         )
 
     @env.command("info")
+    @env_method_option
     @click.argument("attribute")
     @click.argument("id", required=False)
     @click.option("-n", "--name")
@@ -2329,6 +3213,7 @@ def _make_env_CLI(app: BaseApp):
         name: str | None,
         label: str | None,
         specifier: tuple[tuple[str, str], ...],
+        method: str | None,
     ):
         """Retrieve the value of an environment attribute. If multiple environments match,
         then the attribute values will appear on newlines."""
@@ -2336,6 +3221,7 @@ def _make_env_CLI(app: BaseApp):
             id=__parse_multi_int_arg(id) if id else None,
             name=name,
             label=label,
+            method=method,
             specifiers={k: v for (k, v) in specifier},
             attribute=attribute,
         )
@@ -2421,23 +3307,53 @@ def _make_env_CLI(app: BaseApp):
         )
 
     @env.command("remove")
+    @env_method_option
     @click.argument("id", required=False)
     @click.option("-n", "--name")
     @click.option("-l", "--label")
     @click.option("-s", "--specifier", nargs=2, multiple=True)
+    @click.option(
+        "--all",
+        "all_envs",
+        is_flag=True,
+        help="Remove all definitions stored in the active app config directory.",
+    )
     def remove_env(
         id: str | None,
-        name: str,
-        label: str,
-        specifier: tuple[tuple[str, str]],
+        name: str | None,
+        label: str | None,
+        specifier: tuple[tuple[str, str], ...],
+        all_envs: bool,
+        method: str | None,
     ):
-        """Remove an environment definition."""
+        """Remove environment definitions without uninstalling software."""
+        if all_envs:
+            if any(value is not None for value in (id, name, label, method)) or specifier:
+                raise click.UsageError(
+                    "--all cannot be combined with ID, --name, --label, --method, "
+                    "or --specifier."
+                )
+
+            def confirm(sources: list[Path]) -> None:
+                click.echo("Environment definition files to clear:")
+                for path in sources:
+                    click.echo(f"  {path}")
+                click.confirm(
+                    "Remove all definitions from these files? "
+                    "Installed software will not be removed.",
+                    abort=True,
+                )
+
+            app._remove_all_local_envs(confirm)
+            return
+
         id_ = __parse_multi_int_arg(id) if id else None
         app.remove_env(
             id=id_,
             name=name,
             specifiers={k: v for (k, v) in specifier},
             label=label,
+            method=method,
         )
 
     @env.group("setup")
@@ -2476,7 +3392,7 @@ def _make_env_CLI(app: BaseApp):
         file_name: str,
         replace: bool,
     ):
-        """Configure environments with `python_script` executables."""
+        """Configure environments with `python_script` and `repl` executables."""
         app.env_configure_python(
             names=name,
             use_current=use_current,
@@ -2503,7 +3419,7 @@ def _make_env_CLI(app: BaseApp):
     @click.option(
         "--timeout",
         type=click.FloatRange(min=0, min_open=True),
-        default=30,
+        default=DEFAULT_PYTHON_CHECK_TIMEOUT,
         show_default=True,
     )
     @click.option(
@@ -2687,6 +3603,7 @@ def make_cli(app: BaseApp):
 
     env_CLI, setup_env_CLI = _make_env_CLI(app)
     new_CLI.add_command(env_CLI)
+    new_CLI.add_command(_make_site_setup_CLI(app))
     new_CLI.add_command(get_config_CLI(app))
     new_CLI.add_command(get_demo_software_CLI(app))
     new_CLI.add_command(get_demo_workflow_CLI(app))

@@ -85,6 +85,8 @@
                   num_cores:
                     start: 1
                     stop: 4
+
+    Set ``stop: null`` for an executable that can run in a job with any core count at or above ``start``. This does not change how the executable is launched.
         
     In this way, we can then also define another ``my_env`` environment with a different version specifier (or any other simple arbitrary key-value pairs).
 
@@ -347,3 +349,121 @@
                 values: 
                   - "1.2.2"
                   - 1.2.3-alpha
+
+    Provision execution environments
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    Environment provisioning can create and verify Python execution environments
+    before registering their definitions. It uses a private, pinned UV executable
+    by default and a site-maintained requirements lock containing package hashes.
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision provisioning/site.yaml --remote --dry-run
+        {{ app_package_name }} env provision provisioning/site.yaml --remote
+
+    A site profile can select implementations and combine configuration import with
+    provisioning:
+
+    .. code-block:: console
+
+        {{ app_package_name }} setup cambridge-CSD3 --dry-run
+        {{ app_package_name }} setup cambridge-CSD3
+
+    The dry run shows the resolved profile and environment plan without changing
+    configuration or installing software. When applying setup, use ``--show-log``
+    to stream the saved setup log to stderr instead of showing the spinner.
+    Use ``--json`` for a machine-readable summary on stdout.
+
+    With provisioning metadata, setup provisions the site selections and the
+    referenced catalogue's Python-only suite. Site selections take precedence
+    by environment name, and Python environments with compatible locks share an
+    installation. Profiles without provisioning metadata import configuration
+    only.
+
+    A site selection manifest that references a site-local catalogue replaces
+    the built-in catalogue for that setup; it does not fall back to built-in
+    definitions for missing environments. A nearby ``catalogue.yaml`` is ignored
+    unless referenced. To reuse application-provided definitions and add site
+    environments or implementations, reference ``builtin://catalogue.yaml`` in
+    the selection manifest and declare the additions there.
+
+    MatFlow loads published site profiles directly; no separate profile export is
+    required. Supply site-specific variables with ``--var NAME VALUE`` (for example,
+    ``--var sif_path /path/to/damask.sif`` for Cambridge CSD3).
+    Use ``--profile PATH`` to override the default with a local profile and
+    ``--root PATH`` to select a persistent installation directory accessible from
+    compute nodes. Repeat runs
+    reuse unchanged installations and verify them again. Conflicting definitions
+    require ``--replace``. The check runs on the current machine; it does not submit
+    a scheduler job or verify external solvers.
+
+    Provisioning manifests and site profiles can contain commands which run during
+    setup and workflow execution. Use trusted sources, as with environment imports.
+
+    Applications can also ship a catalogue under ``data/environments``. Select a named
+    version from that catalogue without specifying a source file:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision --name damask_parse_env --specifier version 3.0.0a7 --dry-run
+
+    This requires the application to provide that definition and its lock files.
+    Several environment names may share one installation. Successful provisioning
+    returns a resolution record containing the selected recipe, dependency lock,
+    hashes and verification report. Archive that record with the workflow when
+    retaining its execution provenance; automatic attachment is not yet available.
+
+    For checkout-based development and CI, a UV environment can use the application
+    and SDK sources being tested:
+
+    .. code-block:: console
+
+        {{ app_package_name }} env provision --name python_env --editable /path/to/app
+
+    Repeat ``--editable PATH`` for each project, including the SDK and dependencies
+    such as Formable. Names are read from project metadata. The hashed dependencies
+    are installed first, followed by editable projects without dependency resolution.
+    Dependency compatibility, source locations and normal checks must still pass.
+
+    These installations are separate from ordinary locked installations. Their
+    resolution records mark the source as mutable and record Git revision and dirty
+    status where available; the records do not freeze later checkout changes.
+    Replacing an existing registered definition requires ``--replace``.
+
+    Selected provisioning records are copied into each submission's environments,
+    accessible via ``environment.provisioning``. Its ``submission`` section captures
+    fresh Git revision and dirty status for each editable source. This does not
+    archive source files or prevent changes after submission.
+
+    Application-aware locks contain third-party dependencies only. Provisioning
+    installs the exact submitting application and SDK versions separately, recording
+    their wheel hashes. Both versions contribute to installation identity. Before
+    publication, repeat ``--wheel PATH`` to supply matching candidate wheels; a
+    package can use either a wheel or editable override. The release validation
+    gate uses candidate wheels and runs before publication.
+
+    Applications can register ``EnvironmentProvisioner`` subclasses using the
+    ``env_implementation_classes`` application option. Catalogue ``type`` selectors
+    choose a registered class while the method key (for example ``docker``) remains
+    available to site preferences. MatFlow owns its DAMASK Docker runtime policy;
+    the SDK also provides generic UV, Docker and imported-definition classes.
+
+Checks before submission
+------------------------
+
+By default, available runtime checks run before launching jobs. This is controlled
+by the ``check_envs`` config item (default ``true``), and can be overridden per
+submission::
+
+    {{ app_package_name }} go workflow.yaml --no-check-envs
+    {{ app_package_name }} workflow /path/to/workflow submit --check-envs
+
+The Python equivalent is ``workflow.submit(check_envs=False)``. Saved environments
+for outstanding jobs are checked before any pending submission launches. Failed
+checks stop submission. Unsupported environments are reported explicitly.
+Python checks exercise the interpreter, imports and application versions; provisioned
+UV environments also check declared editable sources. Docker checks verify the
+local pinned image and run its readiness command. Checks never install packages
+or pull images. They run on the submission host with the default shell, and do
+not establish batch-node readiness. With checks disabled, submission is unchanged.

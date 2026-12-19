@@ -480,7 +480,14 @@ class WorkflowTemplate(JSONLike):
                     # no task level envs/presets specified, so merge template-level:
                     if self.environments:
                         app_env_specs_i = {
-                            k: v for k, v in self.environments.items() if k in app_envs
+                            key: self.environments[key]
+                            for name in app_envs
+                            if (
+                                key := self._app.environment_name_key(
+                                    name, self.environments
+                                )
+                            )
+                            is not None
                         }
                         if app_env_specs_i:
                             self._app.logger.info(
@@ -4334,6 +4341,9 @@ class Workflow(AppAware):
         tasks: Sequence[int] | None = None,
         quiet: bool = False,
         timeit: bool = False,
+        record_env_versions: bool = False,
+        check_envs: bool = False,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
     ) -> tuple[Sequence[SubmissionFailure], Mapping[int, Sequence[int]]]:
         """Submit outstanding EARs for execution.
@@ -4355,12 +4365,23 @@ class Workflow(AppAware):
             If True, pause before submitting each jobscript, print the new jobscript's
             path and await confirmation before continuing submission. This allows ad hoc
             modifications to the jobscript to be made.
+        check_envs
+            Run available environment checks locally before launching any jobs.
+            Report unsupported environments. No installations or image pulls are made.
+            If not set, use the ``check_envs`` config item (default True).
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             Require direct schedulers for all outstanding jobscripts before submission.
         timeit: bool
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_env_versions
+            Capture Python package inventories once per jobscript when this method
+            creates a new submission. If not set, use the ``record_env_versions``
+            config item (default True).
         """
 
         # generate a new submission if there are no pending submissions:
@@ -4374,6 +4395,7 @@ class Workflow(AppAware):
                     min_jobscripts=min_jobscripts,
                     status=status,
                     timeit=timeit,
+                    record_env_versions=record_env_versions,
                 )
             ):
                 if status:
@@ -4396,6 +4418,12 @@ class Workflow(AppAware):
                 for sub in pending
                 for js_idx in sub.outstanding_jobscripts
             )
+
+        if check_envs:
+            for sub in pending:
+                sub.check_environments(
+                    quiet=quiet, warn_on_validation_failure=warn_on_validation_failure
+                )
 
         # submit all pending submissions:
         exceptions: list[SubmissionFailure] = []
@@ -4435,6 +4463,9 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]]: ...
@@ -4456,6 +4487,9 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> None: ...
@@ -4476,6 +4510,9 @@ class Workflow(AppAware):
         status: bool = True,
         quiet: bool = False,
         timeit: bool = False,
+        record_env_versions: bool | None = None,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: Sequence[str] = (),
         follow: bool = False,
         delete: bool = False,
     ) -> Mapping[int, Sequence[int]] | None:
@@ -4505,6 +4542,13 @@ class Workflow(AppAware):
             If True, print any jobscript submission standard output, otherwise hide it.
         wait
             If True, this command will block until the workflow execution is complete.
+        check_envs
+            Run available environment checks locally before launching any jobs.
+            Report unsupported environments. No installations or image pulls are made.
+            If not set, use the ``check_envs`` config item (default True).
+        warn_on_validation_failure
+            Names of environments whose check-output validation failures are
+            reported as warnings instead of errors. Requires ``check_envs``.
         follow
             If True, follow jobscript stdout and stderr until execution completes.
             Implies `wait`. Ctrl+C stops following without cancelling execution.
@@ -4535,7 +4579,18 @@ class Workflow(AppAware):
             Time run execution function pathways as the code executes and write out a
             summary to the app-std file. Only functions decorated by `TimeIt.decorator`
             are included.
+        record_env_versions
+            Capture Python package inventories once per jobscript when this method
+            creates a new submission. If not set, use the ``record_env_versions``
+            config item (default True).
         """
+
+        check_envs = self._submission_default("check_envs", check_envs)
+        record_env_versions = self._submission_default(
+            "record_env_versions", record_env_versions
+        )
+        if warn_on_validation_failure and not check_envs:
+            raise ValueError("warn_on_validation_failure requires check_envs.")
 
         # Type hint for mypy
         status_context: AbstractContextManager[Status] | AbstractContextManager[None] = (
@@ -4564,7 +4619,10 @@ class Workflow(AppAware):
                     tasks=tasks,
                     quiet=quiet,
                     timeit=timeit,
+                    record_env_versions=record_env_versions,
                     follow=follow,
+                    check_envs=check_envs,
+                    warn_on_validation_failure=warn_on_validation_failure,
                 )
 
         if exceptions:
@@ -4988,6 +5046,11 @@ class Workflow(AppAware):
             for sub in self.submissions:
                 sub.cancel(quiet=quiet)
 
+    @load_workflow_config
+    def _submission_default(self, name: str, value: bool | None) -> bool:
+        """Resolve an unset submission option from the workflow or app config."""
+        return bool(self._app.config.get(name)) if value is None else value
+
     def add_submission(
         self,
         tasks: list[int] | None = None,
@@ -4996,6 +5059,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: bool = True,
         timeit: bool = False,
+        record_env_versions: bool | None = None,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5018,9 +5082,18 @@ class Workflow(AppAware):
         status_context: AbstractContextManager[Status] | AbstractContextManager[None] = (
             rich.console.Console().status("") if status else nullcontext()
         )
+        record_env_versions = self._submission_default(
+            "record_env_versions", record_env_versions
+        )
         with status_context as status_, self._store.cached_load(), self.batch_update():
             return self._add_submission(
-                tasks, JS_parallelism, force_array, min_jobscripts, status_, timeit
+                tasks,
+                JS_parallelism,
+                force_array,
+                min_jobscripts,
+                status_,
+                timeit,
+                record_env_versions,
             )
 
     @TimeIt.decorator
@@ -5033,6 +5106,7 @@ class Workflow(AppAware):
         min_jobscripts: bool = True,
         status: Status | None = None,
         timeit: bool = False,
+        record_env_versions: bool = False,
     ) -> Submission | None:
         """Add a new submission.
 
@@ -5068,6 +5142,7 @@ class Workflow(AppAware):
                 ),
                 JS_parallelism=JS_parallelism,
                 timeit=timeit,
+                record_env_versions=record_env_versions,
             )
             if status:
                 status.update("Adding new submission: setting environments...")
@@ -5099,6 +5174,8 @@ class Workflow(AppAware):
         sub_obj.js_run_ids_path.mkdir(exist_ok=True)
         sub_obj.scripts_path.mkdir(exist_ok=True)
         sub_obj.commands_path.mkdir(exist_ok=True)
+        if sub_obj.record_env_versions:
+            sub_obj.environment_versions_path.mkdir(exist_ok=True)
 
         if sub_obj.needs_app_log_dir:
             sub_obj.app_log_path.mkdir(exist_ok=True)
@@ -5340,6 +5417,15 @@ class Workflow(AppAware):
                 submission_jobscripts[new_js_idx] = js_i
 
         return submission_jobscripts, all_element_deps
+
+    @load_workflow_config
+    def _record_python_environments(
+        self, submission_idx: int, jobscript_idx: int
+    ) -> None:
+        from ..submission.environment_versions import record_python_environments
+
+        jobscript = self.submissions[submission_idx].jobscripts[jobscript_idx]
+        record_python_environments(jobscript)
 
     @staticmethod
     def _timeit_run_end(
@@ -7304,6 +7390,45 @@ class Workflow(AppAware):
             run_id=run_id,
             run_idx=run_idx,
             columns=columns,
+        )
+
+    def show_environment_versions(
+        self,
+        *,
+        submission_idx: int | None = None,
+        jobscript_idx: int | None = None,
+        environment: str | None = None,
+        run_id: int | None = None,
+        distributions: bool = False,
+        packages: str | Sequence[str] | None = None,
+        check_provisioning: bool = False,
+        as_json: bool = False,
+    ) -> None:
+        """Print runtime Python environment inventories recorded for submissions.
+
+        Inventories exist only for submissions created with
+        ``record_env_versions=True``. By default, print one row per
+        jobscript observation of an environment. Set ``distributions=True``, or give
+        ``packages`` (comma-separated names or shell-style patterns), to list the
+        distributions in each distinct selected inventory with their installation
+        source. ``run_id`` selects the observation of that run's environment by its
+        jobscript and cannot be combined with the other selectors. ``as_json``
+        prints the selected observations and inventories as JSON. Set
+        ``check_provisioning`` to compare packages with saved provisioning locks and
+        source records.
+        """
+        from ..monitoring.environment_versions import show_environment_versions
+
+        show_environment_versions(
+            self,
+            submission_idx=submission_idx,
+            jobscript_idx=jobscript_idx,
+            environment=environment,
+            run_id=run_id,
+            distributions=distributions,
+            packages=packages,
+            check_provisioning=check_provisioning,
+            as_json=as_json,
         )
 
     def show_all_EAR_statuses(self) -> None:

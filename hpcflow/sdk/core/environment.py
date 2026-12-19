@@ -36,19 +36,21 @@ class NumCores(JSONLike):
     start:
         The minimum number of cores supported.
     stop:
-        The maximum number of cores supported.
+        The maximum number of cores supported, or None for no upper limit.
     step: int
         The step in the number of cores supported. Defaults to 1.
     """
 
     #: The minimum number of cores supported.
     start: int
-    #: The maximum number of cores supported.
-    stop: int
+    #: The maximum number of cores supported, or None for no upper limit.
+    stop: int | None
     #: The step in the number of cores supported. Normally 1.
     step: int = 1
 
     def __contains__(self, x: int) -> bool:
+        if self.stop is None:
+            return x >= self.start and (x - self.start) % self.step == 0
         return x in range(self.start, self.stop + 1, self.step)
 
 
@@ -62,7 +64,7 @@ class ExecutableInstance(JSONLike):
     ----------
     parallel_mode:
         What parallel mode is supported by this executable instance.
-    num_cores: NumCores | int | dict[str, int]
+    num_cores: NumCores | int | dict[str, int | None]
         The number of cores supported by this executable instance.
     command:
         The actual command to use for this executable instance.
@@ -228,9 +230,13 @@ class Environment(JSONLike):
         setup_label: str | None = None,
         secrets: Sequence[str] | None = None,
         _hash_value: str | None = None,
+        provisioning: Mapping[str, Any] | None = None,
+        site: str | None = None,
     ):
         #: The name of the environment.
         self.name = name
+        #: Cluster associated with this definition, not an environment selector.
+        self.site = site
         #: Documentation for the environment.
         self.doc = doc
         #: Dictionary of attributes that may be used to supply additional key/value pairs
@@ -243,6 +249,10 @@ class Environment(JSONLike):
             else self._app.ExecutablesList(executables or ())
         )
         self._hash_value = _hash_value
+        #: Provisioning recipe and installation provenance, copied into submissions.
+        self.provisioning = (
+            copy.deepcopy(dict(provisioning)) if provisioning is not None else None
+        )
         #: Commands to run to enter the environment.
         self.setup: tuple[str, ...] | None
         if not setup:
@@ -278,13 +288,36 @@ class Environment(JSONLike):
     def __lt__(self, other):
         if not isinstance(other, self.__class__):
             return NotImplemented
-        return (self.name, sorted(self.specifiers.items())) < (
-            other.name,
-            sorted(other.specifiers.items()),
+        return self._sort_key() < other._sort_key()
+
+    def _sort_key(self) -> tuple[str, list[tuple[str, Any]], str]:
+        # group equivalent spellings (e.g. `damask` and `damask_env`) together:
+        return (
+            self._app.canonical_environment_name(self.name),
+            sorted(self.specifiers.items()),
+            self.name,
         )
 
     def __repr__(self):
         return f"{self.__class__.__name__}({self.name!r})"
+
+    @property
+    def provisioning_fingerprint(self) -> str | None:
+        """The fingerprint of the provisioned installation, if any."""
+        return self._installation_value("fingerprint")
+
+    @property
+    def provisioning_method(self) -> str | None:
+        """The method (e.g. `uv` or `import`) used to provision this environment, if any."""
+        return self._installation_value("method")
+
+    def _installation_value(self, key: str) -> str | None:
+        installation = (self.provisioning or {}).get("installation")
+        if isinstance(installation, dict):
+            value = installation.get(key)
+            if isinstance(value, str):
+                return value
+        return None
 
     def _validate(self):
         if dup_labels := get_duplicate_items(exe.label for exe in self.executables):
@@ -317,6 +350,8 @@ class Environment(JSONLike):
     def _postprocess_to_dict(self, d: dict[str, Any]) -> dict[str, Any]:
         out = super()._postprocess_to_dict(d)
         del out["_source_file"]
+        if out.get("provisioning") is None:
+            out.pop("provisioning", None)
         return out
 
     def copy(

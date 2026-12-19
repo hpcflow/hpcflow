@@ -25,6 +25,10 @@ from hpcflow.sdk.cli_common import (
     wait_option,
     follow_option,
     delete_option,
+    check_envs_option,
+    warn_on_validation_failure_option,
+    check_warn_on_validation_failure,
+    record_env_versions_option,
     add_to_known_opt,
     print_idx_opt,
     ret_id_opt,
@@ -209,6 +213,8 @@ def get_demo_workflow_CLI(app: BaseApp):
     @wait_option
     @follow_option
     @delete_option
+    @check_envs_option
+    @warn_on_validation_failure_option
     @add_to_known_opt
     @print_idx_opt
     @ret_id_opt
@@ -216,6 +222,7 @@ def get_demo_workflow_CLI(app: BaseApp):
     @cancel_opt
     @submit_status_opt
     @submit_quiet_opt
+    @record_env_versions_option
     @timeit_exec_opt
     @modify_js_opt
     def make_and_submit_demo_workflow(
@@ -247,9 +254,13 @@ def get_demo_workflow_CLI(app: BaseApp):
         timeit: bool = False,
         follow: bool = False,
         delete: bool = False,
+        check_envs: bool | None = None,
+        warn_on_validation_failure: tuple[str, ...] = (),
+        record_env_versions: bool | None = None,
     ):
         if ret_id and not add_to_known:
             raise click.UsageError("--ret-id requires --add-to-known.")
+        check_warn_on_validation_failure(app, check_envs, warn_on_validation_failure)
         out = app.make_and_submit_demo_workflow(
             workflow_name=workflow_name,
             template_format=format,
@@ -271,6 +282,8 @@ def get_demo_workflow_CLI(app: BaseApp):
             wait=wait,
             follow=follow,
             delete=delete,
+            check_envs=check_envs,
+            warn_on_validation_failure=warn_on_validation_failure,
             add_to_known=add_to_known,
             return_idx=print_idx or ret_id,
             tasks=tasks,
@@ -278,6 +291,7 @@ def get_demo_workflow_CLI(app: BaseApp):
             status=status,
             quiet=quiet,
             timeit=timeit,
+            record_env_versions=record_env_versions,
         )
         if print_idx:
             assert isinstance(out, tuple)

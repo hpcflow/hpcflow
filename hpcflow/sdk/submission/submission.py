@@ -4,7 +4,10 @@ A collection of submissions to a scheduler, generated from a workflow.
 
 from __future__ import annotations
 from collections import defaultdict
+import json
 import shutil
+import copy
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 from textwrap import indent
@@ -125,6 +128,7 @@ class Submission(JSONLike):
         JS_parallelism: bool | Literal["direct", "scheduled"] | None = None,
         environments: EnvironmentsList | None = None,
         timeit: bool = False,
+        record_env_versions: bool = False,
     ):
         self._index = index
         self._jobscripts = jobscripts
@@ -134,6 +138,7 @@ class Submission(JSONLike):
         self._JS_parallelism = JS_parallelism
         self._environments = environments  # assigned by _set_environments
         self._timeit = timeit
+        self._record_env_versions = record_env_versions
 
         self._submission_parts_lst: list[SubmissionPart] | None = (
             None  # assigned on first access
@@ -204,6 +209,27 @@ class Submission(JSONLike):
                 raise MissingEnvironmentError(env_spec) from None
             else:
                 if env_i not in envs:
+                    if env_i.provisioning is not None:
+                        from hpcflow.sdk.environments.editable import EditableSource
+
+                        snapshot = copy.deepcopy(env_i.provisioning)
+                        sources = snapshot.get("installation", {}).get(
+                            "editable_sources", []
+                        )
+                        snapshot["submission"] = {
+                            "captured_at": datetime.now(timezone.utc).isoformat(),
+                            "editable_sources": [
+                                EditableSource(
+                                    source["package"], Path(source["path"])
+                                ).provenance()
+                                for source in sources
+                            ],
+                        }
+                        # Keep prior submissions and the configured definition independent.
+                        env_data = env_i.to_json_like()[0]
+                        assert isinstance(env_data, dict)
+                        env_i = self._app.Environment.from_json_like(env_data)
+                        env_i.provisioning = snapshot
                     envs.append(env_i)
 
             for exec_i_lab, js_idx_set in exec_js.items():
@@ -251,6 +277,37 @@ class Submission(JSONLike):
         are included.
         """
         return self._timeit
+
+    @property
+    def record_env_versions(self) -> bool:
+        """Whether to capture Python package inventories at jobscript start."""
+        return self._record_env_versions
+
+    @property
+    def environment_versions_path(self) -> Path:
+        """Directory for content-addressed runtime Python environment inventories."""
+        return self.path / "environment_versions"
+
+    @property
+    def environment_versions(self) -> dict[str, Any]:
+        """Deduplicated runtime inventories and the jobscripts that observed them."""
+        records: dict[str, Any] = {}
+        jobscripts: dict[int, dict[str, dict[str, Any]]] = {}
+        for jobscript in self.jobscripts:
+            observations = jobscript.runtime_environment_versions
+            if not observations:
+                continue
+            jobscripts[jobscript.index] = observations
+            for observation in observations.values():
+                fingerprint = observation.get("fingerprint")
+                if fingerprint is None:
+                    continue
+                record_path = self.environment_versions_path / f"{fingerprint}.json"
+                if fingerprint not in records:
+                    records[fingerprint] = json.loads(
+                        record_path.read_text(encoding="utf-8")
+                    )
+        return {"records": records, "jobscripts": jobscripts}
 
     @property
     def environments(self) -> EnvironmentsList:
@@ -1190,6 +1247,44 @@ class Submission(JSONLike):
         with path.open("wt", newline="\n") as fp:
             fp.write(js_funcs_str)
 
+    def check_environments(
+        self, quiet: bool = False, warn_on_validation_failure: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
+        """Check saved environments required by outstanding jobs on this host.
+
+        Failed checks abort submission even when ignore_errors is enabled. Checks
+        use the configured default shell and do not guarantee batch-node readiness.
+        Check-output validation failures of environments named in
+        ``warn_on_validation_failure`` are reported as warnings instead.
+        """
+        from hpcflow.sdk.environments.checks import check_environment
+        from hpcflow.sdk.environments.provisioners.base import (
+            validation_failures_as_warnings,
+        )
+
+        reports: list[dict[str, Any]] = []
+        checked: set[tuple[tuple[str, ...], tuple[Any, ...]]] = set()
+        runs_by_jobscript = self.all_EARs_by_jobscript
+        for js_idx in self.outstanding_jobscripts:
+            for run in runs_by_jobscript[js_idx]:
+                key = run.env_spec_hashable
+                if key in checked:
+                    continue
+                checked.add(key)
+                spec = self._app.Action.env_spec_from_hashable(key)
+                environment = self.environments.get(**spec)
+                with validation_failures_as_warnings(warn_on_validation_failure):
+                    report = check_environment(self._app, environment)
+                reports.append(report)
+                if not quiet:
+                    print(
+                        f"Environment {environment.name!r} {dict(environment.specifiers)!r}: "
+                        f"{report['status']}"
+                    )
+                    for warning in report.get("warnings", ()):
+                        print(f"  Warning: {warning}")
+        return reports
+
     @TimeIt.decorator
     def submit(
         self,
@@ -1199,6 +1294,7 @@ class Submission(JSONLike):
         add_to_known: bool = True,
         quiet: bool = False,
         modify_js: bool = False,
+        check_envs: bool = False,
     ) -> list[int]:
         """Generate and submit the jobscripts of this submission."""
 
@@ -1207,6 +1303,9 @@ class Submission(JSONLike):
         # dependencies if this customised list is passed
 
         outstanding = self.outstanding_jobscripts
+
+        if check_envs:
+            self.check_environments(quiet=quiet)
 
         # get scheduler, shell and OS version information (also an opportunity to fail
         # before trying to submit jobscripts):

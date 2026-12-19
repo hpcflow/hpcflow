@@ -521,3 +521,111 @@ def test_cli_make_demo_workflow_with_resource_update(tmp_path, cli_runner):
     wkt = hf.Workflow(wk_path).template
     assert wkt.resources.get().resources_id == resources_id
     assert wkt.resources.get().random_seed == 0  # check this item still exists
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ([], None),
+        (["--check-envs"], True),
+        (["--no-check-envs"], False),
+    ],
+)
+def test_cli_submit_check_envs(option: list[str], expected: bool | None) -> None:
+    workflow = Mock(spec=Workflow)
+    command = _make_workflow_CLI(hf).commands["submit"]
+    result = CliRunner().invoke(command, option, obj=workflow)
+    assert result.exit_code == 0, result.output
+    assert workflow.submit.call_args.kwargs["check_envs"] is expected
+
+
+@pytest.mark.parametrize("demo", [False, True])
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ([], None),
+        (["--check-envs"], True),
+        (["--no-check-envs"], False),
+    ],
+)
+def test_cli_go_check_envs(demo: bool, option: list[str], expected: bool | None) -> None:
+    app = Mock(wraps=hf)
+    if demo:
+        command = get_demo_workflow_CLI(app).commands["go"]
+        submit = app.make_and_submit_demo_workflow = Mock()
+    else:
+        command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+        submit = app.make_and_submit_workflow = Mock()
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["check_envs"] is expected
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_cli_go_warn_on_validation_failure_requires_check_envs(demo: bool) -> None:
+    app = Mock(wraps=hf)
+    if demo:
+        command = get_demo_workflow_CLI(app).commands["go"]
+        submit = app.make_and_submit_demo_workflow = Mock()
+    else:
+        command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+        submit = app.make_and_submit_workflow = Mock()
+    option = ["--warn-on-validation-failure", "damask"]
+    result = CliRunner().invoke(command, ["workflow.yaml", "--no-check-envs", *option])
+    assert result.exit_code == 2
+    assert "requires --check-envs" in result.output
+    submit.assert_not_called()
+
+    # environment checks are enabled by default:
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["warn_on_validation_failure"] == ("damask",)
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ([], None),
+        (["--record-env-versions"], True),
+        (["--no-record-env-versions"], False),
+    ],
+)
+def test_cli_go_record_env_versions(
+    option: list[str], expected: bool | None
+) -> None:
+    app = Mock(wraps=hf)
+    command = next(cmd for cmd in _make_API_CLI(app) if cmd.name == "go")
+    submit = app.make_and_submit_workflow = Mock()
+
+    result = CliRunner().invoke(command, ["workflow.yaml", *option])
+
+    assert result.exit_code == 0, result.output
+    assert submit.call_args.kwargs["record_env_versions"] is expected
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ([], True),
+        (["--record-env-versions"], True),
+        (["--no-record-env-versions"], False),
+    ],
+)
+def test_cli_demo_go_record_env_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: list[str], expected: bool
+) -> None:
+    launch = Mock(return_value=[0])
+    monkeypatch.setattr(hf.Submission, "submit", launch)
+    command = get_demo_workflow_CLI(hf).commands["go"]
+
+    result = CliRunner().invoke(
+        command,
+        ["workflow_1", "--path", str(tmp_path), "--no-status", "--no-check-envs", *option],
+    )
+
+    assert result.exit_code == 0, result.output or str(result.exception)
+    launch.assert_called_once()
+    (workflow_path,) = tmp_path.iterdir()
+    (submission,) = hf.Workflow(workflow_path).submissions
+    assert submission.record_env_versions is expected
+    assert submission.environment_versions_path.is_dir() is expected

@@ -988,6 +988,7 @@ class Jobscript(JSONLike):
         version_info: VersionInfo | None = None,
         resource_hash: str | None = None,
         elements: dict[int, list[int]] | None = None,
+        runtime_environment_versions: dict[str, dict[str, Any]] | None = None,
     ):
         if resource_hash is not None:
             raise AttributeError("resource_hash must not be supplied")
@@ -1014,6 +1015,7 @@ class Jobscript(JSONLike):
         self._shell_idx = shell_idx
 
         self._version_info = version_info
+        self._runtime_environment_versions = runtime_environment_versions or {}
 
         # assigned by parent Submission
         self._submission: Submission | None = None
@@ -1080,6 +1082,11 @@ class Jobscript(JSONLike):
             js_idx=self.index,
             metadata_attr=self._at_submit_metadata,
         )
+
+    @property
+    def runtime_environment_versions(self) -> dict[str, dict[str, Any]]:
+        """Runtime Python inventory references recorded for this jobscript."""
+        return self._runtime_environment_versions
 
     @property
     @TimeIt.decorator
@@ -1682,6 +1689,31 @@ class Jobscript(JSONLike):
             )
 
         out = header
+        if self.submission.record_env_versions:
+            capture_cmd = (
+                f'{self.workflow_app_alias} internal workflow "$WK_PATH_ARG" '
+                'record-python-environments "$SUB_IDX" "$JS_IDX"\n'
+            )
+            if self.is_array:
+                if not isinstance(scheduler, QueuedScheduler):
+                    raise RuntimeError(
+                        "Runtime environment capture requires a queued array scheduler."
+                    )
+                array_index = scheduler.array_item_var
+                if self.shell_name != "powershell":
+                    out += (
+                        f'if [[ "${{{array_index}}}" == "1" ]]; then\n'
+                        + indent(capture_cmd, shell.JS_INDENT)
+                        + "fi\n"
+                    )
+                else:
+                    out += (
+                        f'if ($env:{array_index} -eq 1) {{\n'
+                        + indent(capture_cmd, shell.JS_INDENT)
+                        + "}\n"
+                    )
+            else:
+                out += capture_cmd
 
         if self.resources.combine_scripts:
             run_cmd = shell.JS_RUN_CMD_COMBINED.format(
