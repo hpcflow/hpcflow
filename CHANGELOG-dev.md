@@ -1,4 +1,25 @@
 
+<a name="v0.5.1a0"></a>
+## [v0.5.1a0](https://github.com/hpcflow/hpcflow/compare/v0.5.0...v0.5.1a0) - 2026.12.18
+
+### 🐛 Bug Fixes
+
+* raise an error if a parameter value cannot be made from its input
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+* **deps-dev:** bump the pip-dependencies group with 2 updates
+
+
+<a name="v0.5.0"></a>
+## [v0.5.0](https://github.com/hpcflow/hpcflow/compare/v0.5.0a8...v0.5.0) - 2026.12.09
+
+### 👷 Build changes
+
+* update binary download links file [skip ci]
+
+
 <a name="v0.5.0a8"></a>
 ## [v0.5.0a8](https://github.com/hpcflow/hpcflow/compare/v0.5.0a7...v0.5.0a8) - 2026.12.08
 
