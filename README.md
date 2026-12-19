@@ -92,6 +92,13 @@ hpcFlow development is funded by [UKAEA](https://www.gov.uk/government/organisat
                     <sub><b>Peter Crowther</b></sub>
                 </a>
             </td>
+            <td align="center">
+                <a href="https://github.com/JQFonseca">
+                    <img src="https://avatars.githubusercontent.com/u/7493691?v=4" width="100;" alt="JQFonseca"/>
+                    <br />
+                    <sub><b>João Quinta da Fonseca</b></sub>
+                </a>
+            </td>
 		</tr>
 	<tbody>
 </table>
