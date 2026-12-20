@@ -337,7 +337,9 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     assert all(
         value in stale["reprovision_command"] for value in ("--specifier", "site", "test")
     )
+    assert "--replace" in stale["reprovision_command"]
     command = stale["reprovision_command"]
+    assert "'--method' 'uv'" in command
     assert (
         "'--method' 'uv' '--with-method-specifier'" in command
     ) == with_method_specifier
@@ -360,7 +362,7 @@ def test_env_list_show_and_info_display_provisioned_environment(
 
     listed = runner.invoke(cli, ["list"])
     assert listed.exit_code == 0, listed.output
-    assert re.search(rf"uv\s+{record['fingerprint']}", listed.output)
+    assert re.search(rf"uv\s+yes\s+{record['fingerprint']}", listed.output)
     assert "Source" not in listed.output
     assert source.name not in listed.output
 
@@ -422,7 +424,7 @@ def test_site_metadata_and_provisioning_method_selector(manifest: Path) -> None:
     assert with_site.exit_code == 0, with_site.output
     assert "Site" in with_site.output
     assert re.search(
-        r"\bsolver\s+version: 1\s+import\s+\S+\s+test-cluster\b", with_site.output
+        r"\bsolver\s+version: 1\s+import\s+no\s+\S+\s+test-cluster\b", with_site.output
     )
 
     info = runner.invoke(cli, ["info", "site", "--method", "import"])

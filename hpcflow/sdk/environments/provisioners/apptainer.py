@@ -23,6 +23,7 @@ from .base import (
 from .container_sources import (
     pin_local_file,
     pin_docker_archive,
+    resolve_local_file,
     verify_local_file,
 )
 from hpcflow.sdk.submission.shells import get_shell
@@ -37,11 +38,17 @@ class ApptainerProvisioner(EnvironmentProvisioner):
 
     Override get_run_arguments/get_environment_variables for application policy.
     An empty command uses the image runscript; otherwise use exec.
+    With ``in_place``, an existing ``sif`` is used where it is: it is neither
+    copied nor checksummed, so the environment is external rather than managed.
     """
 
     method = "apptainer"
+    #: Engine command used when the definition does not set ``engine``.
+    default_engine = "apptainer"
     implementation_version = "2"
+    supports_in_place = True
     settings = EnvironmentProvisioner.settings | {
+        "in_place",
         "image",
         "sif",
         "archive",
@@ -71,15 +78,29 @@ class ApptainerProvisioner(EnvironmentProvisioner):
             raise ValueError(
                 "Choose exactly one container source: image, sif or archive."
             )
-        if "sif" in definition:
+        in_place = definition.get("in_place", False)
+        if not isinstance(in_place, bool):
+            raise ValueError("Container in_place must be a boolean.")
+        if in_place:
+            sif = definition.get("sif")
+            if not isinstance(sif, dict) or sif.keys() != {"source"}:
+                raise ValueError(
+                    "in_place requires a sif source without a sha256: the file is "
+                    "used where it is and is not checksummed."
+                )
+            definition["sif"] = {"source": str(resolve_local_file(sif["source"], source))}
+        elif "sif" in definition:
             definition["sif"] = pin_local_file(definition["sif"], source)
         elif "archive" in definition:
             definition["archive"] = pin_docker_archive(
                 definition["archive"], source, single_image=True
             )
-        engine = definition.get("engine", self.method)
+        engine = definition.get("engine", self.default_engine)
         if not isinstance(engine, str) or not engine or any(c in engine for c in "\r\n"):
             raise ValueError("Container engine must be an executable name or path.")
+        if isinstance(definition.get("run_args"), str):
+            # A string, e.g. from a catalogue variable, is split as Bash would.
+            definition["run_args"] = shlex.split(definition["run_args"])
         if "image" in definition and (
             not isinstance(definition.get("image"), str)
             or not re.fullmatch(
@@ -134,8 +155,31 @@ class ApptainerProvisioner(EnvironmentProvisioner):
         ):
             raise ValueError("Container environment must map variable names to strings.")
 
-    def installation_prefix(self, root: Path, fingerprint: str) -> Path:
+    @property
+    def in_place(self) -> bool:
+        return self.definition.get("in_place", False) is True
+
+    @property
+    def is_managed(self) -> bool:
+        return not self.in_place
+
+    def installation_prefix(self, root: Path, fingerprint: str) -> Path | None:
+        if self.in_place:
+            return None
         return root / "envs" / f"{self.method}-{fingerprint}"
+
+    def _image(self, prefix: Path | None) -> Path:
+        if self.in_place:
+            return Path(self.definition["sif"]["source"])
+        if prefix is None:
+            raise ProvisioningError("SIF provisioning needs an installation prefix.")
+        return prefix / "image.sif"
+
+    def _check_in_place_image(self) -> Path:
+        image = self._image(None)
+        if image.is_symlink() or not image.is_file():
+            raise ProvisioningError(f"In-place SIF is missing: {image}")
+        return image
 
     def get_environment_variables(self) -> Mapping[str, str]:
         return self.definition.get("environment", {})
@@ -159,7 +203,10 @@ class ApptainerProvisioner(EnvironmentProvisioner):
     ) -> str:
         """Render a Bash command, keeping workflow arguments outside the image."""
         command = shlex.join(
-            [self.definition.get("engine", self.method), *self.get_run_arguments()]
+            [
+                self.definition.get("engine", self.default_engine),
+                *self.get_run_arguments(),
+            ]
         )
         if self.definition.get("mount_workdir", True):
             destination = self.definition.get("workdir", "/work")
@@ -182,8 +229,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
         )
 
     def get_environment(self, prefix: Path | None = None) -> Environment:
-        if prefix is None:
-            raise ProvisioningError("SIF provisioning needs an installation prefix.")
+        image = self._image(prefix)
         if self.app.config.default_shell != "bash":
             raise ProvisioningError("Apptainer/Singularity environments require Bash.")
         return self.app.Environment(
@@ -196,7 +242,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                     label=self.definition["executable"],
                     instances=[
                         self.app.ExecutableInstance(
-                            command=self.get_command(prefix / "image.sif"),
+                            command=self.get_command(image),
                             num_cores=self.definition.get("num_cores", 1),
                             parallel_mode=self.definition.get("parallel_mode"),
                         ),
@@ -262,7 +308,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
     def get_archive_build_command(
         self, archive: str | Path, destination: str | Path
     ) -> list[str]:
-        command = [self.definition.get("engine", self.method), "build"]
+        command = [self.definition.get("engine", self.default_engine), "build"]
         if self.definition.get("platform"):
             command.extend(["--arch", self.definition["platform"].split("/")[1]])
         return [*command, str(destination), "docker-archive:" + str(archive)]
@@ -295,14 +341,15 @@ class ApptainerProvisioner(EnvironmentProvisioner):
             raise ProvisioningError("Managed SIF is missing or its SHA-256 has changed.")
         return data
 
-    def _verify(self, prefix: Path) -> dict[str, Any]:
+    def _verify(self, image: Path) -> dict[str, Any]:
         version = self._run(
-            shlex.join([self.definition.get("engine", self.method), "--version"]), prefix
+            shlex.join([self.definition.get("engine", self.default_engine), "--version"]),
+            image.parent,
         )
         with tempfile.TemporaryDirectory(prefix="hpcflow-container-work-") as temporary:
             workdir = Path(temporary)
             output = self._run(
-                self.get_command(prefix / "image.sif", workdir)
+                self.get_command(image, workdir)
                 + " "
                 + shlex.join(self.definition["verify_args"]),
                 workdir,
@@ -313,7 +360,9 @@ class ApptainerProvisioner(EnvironmentProvisioner):
             "image": self.definition.get("image"),
             "source": self._source_identity(),
             "platform": self.definition["platform"],
-            "sif_sha256": self._sha256(prefix / "image.sif"),
+            # In-place SIFs may be large and can change anyway; don't hash them.
+            "sif_sha256": None if self.in_place else self._sha256(image),
+            **({"in_place": True} if self.in_place else {}),
             "verify_args": self.definition["verify_args"],
             "verify_validator": self.definition.get("verify_validator"),
             "returncode": 0,
@@ -339,11 +388,15 @@ class ApptainerProvisioner(EnvironmentProvisioner):
         uv_executable: str | Path | None = None,
     ) -> InstallResult:
         self._check_host()
+        if self.in_place:
+            return InstallResult(
+                "in-place", True, self._verify(self._check_in_place_image())
+            )
         assert plan.prefix is not None
         prefix = plan.prefix
         if prefix.exists() or prefix.is_symlink():
             self._read_marker(prefix, plan.fingerprint)
-            return InstallResult("reused", True, self._verify(prefix))
+            return InstallResult("reused", True, self._verify(prefix / "image.sif"))
         prefix.parent.mkdir(parents=True, exist_ok=True)
         # Publish only a complete, verified installation. Failed pulls leave no prefix.
         with tempfile.TemporaryDirectory(dir=prefix.parent, prefix=".sif-") as staging:
@@ -354,7 +407,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                 if self._sha256(staged / "image.sif") != self.definition["sif"]["sha256"]:
                     raise ProvisioningError("Source SIF changed while copying.")
             else:
-                engine = self.definition.get("engine", self.method)
+                engine = self.definition.get("engine", self.default_engine)
                 architecture = self.definition["platform"].split("/")[1]
                 if "archive" in self.definition:
                     archive = verify_local_file(self.definition["archive"])
@@ -373,7 +426,7 @@ class ApptainerProvisioner(EnvironmentProvisioner):
                 self._run(shlex.join(command), staged)
                 if "archive" in self.definition:
                     verify_local_file(self.definition["archive"])
-            report = self._verify(staged)
+            report = self._verify(staged / "image.sif")
             (staged / self.marker_name).write_text(
                 json.dumps(
                     {
@@ -390,13 +443,39 @@ class ApptainerProvisioner(EnvironmentProvisioner):
 
     def check(self, environment: Environment) -> dict[str, Any]:
         self._check_host()
+        if self.in_place:
+            return self._verify(self._check_in_place_image())
         installation = (environment.provisioning or {})["installation"]
         prefix = Path(installation["prefix"])
         self._read_marker(prefix, installation["fingerprint"])
-        return self._verify(prefix)
+        return self._verify(prefix / "image.sif")
 
 
 class SingularityProvisioner(ApptainerProvisioner):
     """The same managed-SIF lifecycle using the site's singularity command."""
 
     method = "singularity"
+    default_engine = "singularity"
+
+
+class ApptainerSIFProvisioner(ApptainerProvisioner):
+    """Copy, verify and run an existing local SIF with apptainer.
+
+    Unlike ``apptainer``, whose definitions may pull a registry image or build a
+    Docker archive, this method only accepts a ``sif`` source, so catalogues can
+    offer it alongside registry-image methods for the same environment.
+    """
+
+    method = "apptainer-sif"
+
+    def prepare(self, source: str, variables: Mapping[str, str]) -> None:
+        if "sif" not in self.definition or {"image", "archive"} & set(self.definition):
+            raise ValueError(f"{self.method} requires a sif source only.")
+        super().prepare(source, variables)
+
+
+class SingularitySIFProvisioner(ApptainerSIFProvisioner):
+    """Copy, verify and run an existing local SIF with singularity."""
+
+    method = "singularity-sif"
+    default_engine = "singularity"

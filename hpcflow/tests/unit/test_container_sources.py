@@ -20,6 +20,7 @@ from hpcflow.sdk.environments.provisioners import (
 from hpcflow.sdk.environments.provisioners.base import ProvisioningError
 from hpcflow.sdk.environments.provisioners import docker
 from hpcflow.sdk.environments.provisioners.container_sources import pin_docker_archive
+from hpcflow.sdk.environments.provisioners.registry import implementation_class
 
 
 def make_archive(path, *, two_images=False):
@@ -230,6 +231,98 @@ def test_existing_sif_is_copied_checked_and_reusable_without_original(
         provider.check(environment)
 
 
+def test_existing_sif_relative_to_packaged_catalogue_uses_cwd_and_splits_run_args(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "solver.sif").write_bytes(b"source SIF")
+    monkeypatch.chdir(tmp_path)
+    definition = {
+        "sif": {"source": "solver.sif"},
+        "platform": "linux/amd64",
+        "executable": "solver",
+        "verify_args": ["--help"],
+        "run_args": "--bind '/scratch dir' --nv",
+    }
+    provider = SingularityProvisioner(hf, "solver", {}, dict(definition))
+    provider.prepare("builtin://catalogue.yaml", {})
+    assert provider.definition["sif"]["source"] == str(tmp_path / "solver.sif")
+    assert provider.get_run_arguments()[-3:] == ["--bind", "/scratch dir", "--nv"]
+    with pytest.raises(ValueError, match="remote catalogue"):
+        SingularityProvisioner(hf, "solver", {}, dict(definition)).prepare(
+            "https://example.org/catalogue.yaml", {}
+        )
+
+
+@pytest.mark.parametrize(
+    "method, engine",
+    [("apptainer-sif", "apptainer"), ("singularity-sif", "singularity")],
+)
+def test_sif_only_methods_use_their_engine_and_reject_other_sources(
+    method, engine, tmp_path, bash
+):
+    (tmp_path / "solver.sif").write_bytes(b"source SIF")
+    definition = {
+        "platform": "linux/amd64",
+        "executable": "solver",
+        "verify_args": ["--help"],
+    }
+    provider_class = implementation_class(hf, method, definition)
+    provider = provider_class(
+        hf, "solver", {}, {**definition, "sif": {"source": "solver.sif"}}
+    )
+    provider.prepare(str(tmp_path / "catalogue.yaml"), {})
+    assert provider.get_command(tmp_path / "image.sif").startswith(engine + " run ")
+    assert provider.get_environment(tmp_path).setup_label == method
+    image = "docker://solver@sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="requires a sif source only"):
+        provider_class(hf, "solver", {}, {**definition, "image": image}).prepare(
+            str(tmp_path / "catalogue.yaml"), {}
+        )
+
+
+
+def test_in_place_sif_is_used_where_it_is_and_is_external(tmp_path, sif_runtime):
+    original = tmp_path / "original.sif"
+    original.write_bytes(b"source SIF")
+    provider = sif_provider(
+        tmp_path, {"sif": {"source": "original.sif"}, "in_place": True}
+    )
+    assert "sha256" not in provider.definition["sif"]
+    assert not provider.is_managed
+    prefix = tmp_path / "managed"
+    environment = provider.get_environment(prefix)
+    result = provider.install(
+        SimpleNamespace(prefix=prefix, fingerprint="test"),
+        environment,
+        reuse_definition=False,
+    )
+    assert result.verified and result.status == "in-place"
+    assert not prefix.exists()
+    assert shlex.quote(str(original)) in str(
+        environment.executables[0].instances[0].command
+    )
+    environment.provisioning = {
+        "installation": {"prefix": str(prefix), "fingerprint": "test"}
+    }
+    provider.check(environment)
+    original.unlink()
+    with pytest.raises(ProvisioningError, match="original.sif"):
+        provider.check(environment)
+
+
+@pytest.mark.parametrize(
+    "source, match",
+    [
+        ({"sif": {"source": "x.sif", "sha256": "0" * 64}}, "sha256"),
+        ({"image": "docker://solver@sha256:" + "0" * 64}, "sif"),
+    ],
+)
+def test_in_place_requires_an_unpinned_sif_source(tmp_path, bash, source, match):
+    (tmp_path / "x.sif").write_bytes(b"source SIF")
+    with pytest.raises(ValueError, match=match):
+        sif_provider(tmp_path, {**source, "in_place": True})
+
+
 def test_archive_sif_build_is_local_and_checksum_pinned(archive, tmp_path, sif_runtime):
     provider = sif_provider(tmp_path, {"archive": {"source": str(archive[0])}})
     prefix = tmp_path / "managed"
@@ -363,5 +456,65 @@ def test_local_sources_round_trip_through_planning_registration_and_submission_c
         archive[0].unlink()
         original.unlink()
         assert check_environment(hf, environment)["status"] == "passed"
+    finally:
+        hf._environments = None
+
+
+def test_in_place_provisioning_records_an_external_environment(
+    tmp_path, sif_runtime, docker_runtime, archive
+):
+    from hpcflow.sdk.environments import (
+        apply_plan,
+        environment_status,
+        plan_environments,
+    )
+    from hpcflow.sdk.environments.provisioners.base import ProvisioningError
+    from hpcflow.sdk.core.utils import write_YAML_file
+
+    (tmp_path / "solver.sif").write_bytes(b"source SIF")
+    catalogue = tmp_path / "catalogue.yaml"
+    common = {
+        "platform": "linux/amd64",
+        "executable": "solver",
+        "verify_args": ["--help"],
+    }
+    write_YAML_file(
+        {
+            "schema_version": 1,
+            "environments": {
+                "in_place_solver_env": {
+                    "implementations": {
+                        "singularity": {"sif": {"source": "solver.sif"}, **common}
+                    },
+                },
+                "in_place_docker_env": {
+                    "implementations": {
+                        "docker": {"archive": {"source": str(archive[0])}, **common}
+                    },
+                },
+            },
+        },
+        catalogue,
+    )
+    root = tmp_path / "managed"
+    with pytest.raises(ProvisioningError, match="--in-place"):
+        plan_environments(
+            hf, catalogue, names=["in_place_docker_env"], root=root, in_place=True
+        )
+    try:
+        (plan,) = plan_environments(
+            hf, catalogue, names=["in_place_solver_env"], root=root, in_place=True
+        )
+        assert plan.summary()["managed"] is False
+        assert apply_plan(hf, plan)["verified"]
+        environment = hf.envs.get(name="in_place_solver_env")
+        assert environment.provisioning_managed is False
+        (status,) = [
+            item
+            for item in environment_status(hf)
+            if item["environment"] == "in_place_solver_env"
+        ]
+        assert status["status"] == "external"
+        assert status["installed_versions"] is None
     finally:
         hf._environments = None

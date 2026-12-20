@@ -351,6 +351,11 @@ class EnvironmentProvisioner(ABC):
     #: shared with compatible environments or installed into the active environment.
     python_only: ClassVar[bool] = False
     tool_version: ClassVar[str | None] = None
+    #: False when the implementation uses existing software in place instead of an
+    #: installation it controls and can check for changes.
+    managed: ClassVar[bool] = True
+    #: True when ``--in-place`` can use an existing source without copying it.
+    supports_in_place: ClassVar[bool] = False
     file_name: ClassVar[str] = "provisioned_envs.yaml"
     settings: ClassVar[frozenset[str]] = frozenset({"type", "platforms", "setup"})
 
@@ -369,6 +374,11 @@ class EnvironmentProvisioner(ABC):
     @property
     def verify_application(self) -> bool:
         return False
+
+    @property
+    def is_managed(self) -> bool:
+        """Whether this configured implementation controls its installation."""
+        return self.managed
 
     def accepts_editable_sources(self) -> bool:
         """Whether this configured implementation installs development sources."""
