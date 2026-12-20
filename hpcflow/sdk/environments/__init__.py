@@ -48,6 +48,7 @@ from . import applications
 from .applications import ApplicationPackage
 from .catalogue import (
     BUILTIN_CATALOGUE,
+    FROM_FILE_PREFIX,
     platform_matches,
     read_bytes,
     select_definitions,
@@ -84,10 +85,21 @@ class ProvisionPlan:
     python_check_timeout: float = DEFAULT_PYTHON_CHECK_TIMEOUT
     site: str | None = None
 
+    @property
+    def managed(self) -> bool:
+        """Whether provisioning controls this installation, rather than using existing
+        software (including the active Python environment) in place."""
+        return (
+            self.provider is not None
+            and self.provider.is_managed
+            and not self.current_environment
+        )
+
     def summary(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "method": self.method,
+            "managed": self.managed,
             "specifiers": self.specifiers,
             **({"site": self.site} if self.site is not None else {}),
             "fingerprint": self.fingerprint,
@@ -122,6 +134,7 @@ def relative_source(source: str, reference: str) -> str:
         or ".." in reference.split("/")
     ):
         raise ProvisioningError("Profile references must be relative paths without '..'.")
+    source = source.removeprefix(FROM_FILE_PREFIX)
     if "://" in source:
         return source.rsplit("/", 1)[0] + "/" + reference
     return str(Path(source).resolve().parent / reference)
@@ -194,6 +207,7 @@ def plan_environments(
     use_current: bool = False,
     include_catalogue_python: bool = False,
     python_check_timeout: float | None = None,
+    in_place: bool = False,
 ) -> list[ProvisionPlan]:
     """Resolve inputs and preferences without downloading tools or running commands.
 
@@ -208,6 +222,8 @@ def plan_environments(
     the site selections and groups compatible Python installations.
     ``python_check_timeout`` sets the per-probe time limit in seconds without
     changing the installation identity.
+    ``in_place`` uses an existing source (such as a SIF file) where it is instead of
+    copying it; the selected implementation must support this.
     """
     if python_check_timeout is None:
         python_check_timeout = DEFAULT_PYTHON_CHECK_TIMEOUT
@@ -252,6 +268,7 @@ def plan_environments(
             variables or {},
             include=is_python_only if python_only else None,
             include_catalogue=is_python_only if include_catalogue_python else None,
+            method=method,
         )
     except (ValueError, MissingVariableSubstitutionError) as exc:
         raise ProvisioningError(str(exc)) from exc
@@ -316,6 +333,13 @@ def plan_environments(
             provider = create_implementation(
                 app, backend, name, specifiers, implementation
             )
+            if in_place:
+                if not provider.supports_in_place:
+                    raise ProvisioningError(
+                        f"--in-place is not supported by the {backend!r} "
+                        f"implementation of {name!r}."
+                    )
+                provider.definition["in_place"] = True
             lock_bytes = provider.prepare(definition_source, variables or {})
         except (ValueError, MissingVariableSubstitutionError) as exc:
             raise ProvisioningError(str(exc)) from exc
@@ -755,6 +779,7 @@ def _record_resolution(
             ),
             "fingerprint": plan.fingerprint,
             "method": plan.method,
+            "managed": plan.managed,
             "prefix": str(plan.prefix) if plan.prefix else None,
             **({"current_environment": True} if plan.current_environment else {}),
             **({"shared_by": list(plan.shared_by)} if len(plan.shared_by) > 1 else {}),
@@ -930,10 +955,27 @@ def _environment_provisioning_record(environment: Environment) -> Mapping[str, A
 def _reprovision_command(
     app: BaseApp, environment: Environment, record: Mapping[str, Any]
 ) -> str:
-    arguments = [app.package_name, "env", "provision", environment.name]
+    arguments = [
+        app.package_name,
+        "env",
+        "provision",
+        environment.name,
+        "--replace",
+    ]
     source = record.get("selection_source") or record.get("source")
-    if isinstance(source, str) and source != BUILTIN_CATALOGUE:
+    if isinstance(source, str) and source.startswith(FROM_FILE_PREFIX):
+        arguments.extend(["--from-file", source.removeprefix(FROM_FILE_PREFIX)])
+    elif isinstance(source, str) and source != BUILTIN_CATALOGUE:
         arguments.extend(["--source", source])
+    installation = record.get("installation")
+    method = installation.get("method") if isinstance(installation, Mapping) else None
+    if isinstance(method, str) and not record.get("with_method_specifier"):
+        arguments.extend(["--method", method])
+    definition = (
+        installation.get("definition") if isinstance(installation, Mapping) else None
+    )
+    if isinstance(definition, Mapping) and definition.get("in_place") is True:
+        arguments.append("--in-place")
     for key, value in sorted(environment.specifiers.items()):
         if key == "method" and record.get("with_method_specifier"):
             arguments.extend(["--method", value, "--with-method-specifier"])
@@ -950,7 +992,11 @@ def _reprovision_command(
 
 
 def environment_status(app: BaseApp) -> list[dict[str, Any]]:
-    """Report application-verified registrations against this app and SDK version."""
+    """Report application-verified registrations against this app and SDK version.
+
+    Provisioned external environments without application versions are reported with
+    status ``"external"`` and no installed versions.
+    """
     from .applications import engine_version
 
     current_versions = {
@@ -961,13 +1007,35 @@ def environment_status(app: BaseApp) -> list[dict[str, Any]]:
     for environment in app.envs:
         record = _environment_provisioning_record(environment)
         verification = record.get("verification")
-        if not isinstance(verification, Mapping):
-            continue
         installed_versions = {
-            "application": verification.get("application_version"),
-            "hpcflow": verification.get("hpcflow_version"),
+            "application": (
+                verification.get("application_version")
+                if isinstance(verification, Mapping)
+                else None
+            ),
+            "hpcflow": (
+                verification.get("hpcflow_version")
+                if isinstance(verification, Mapping)
+                else None
+            ),
         }
         if not any(isinstance(version, str) for version in installed_versions.values()):
+            if record and not environment.provisioning_managed:
+                # No application versions to compare; report it rather than omit it.
+                results.append(
+                    {
+                        "environment": environment.name,
+                        "specifiers": dict(environment.specifiers),
+                        "status": "external",
+                        "installed_versions": None,
+                        "current_versions": current_versions,
+                        "reprovision_command": None,
+                        "note": (
+                            "Uses existing software in place; changes to it are not "
+                            "tracked."
+                        ),
+                    }
+                )
             continue
         stale = any(
             isinstance(installed_versions[key], str)

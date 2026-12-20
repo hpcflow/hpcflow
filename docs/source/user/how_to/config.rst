@@ -18,7 +18,7 @@ this option to ``github://hpcflow:matflow-configs@main``, for example:
 The Python API supports the same shorthand:
 ``config.import_from_file("cambridge-CSD3.yaml", remote=True)``.
 Without the flag, local paths and full remote URLs retain their existing meaning.
-The same remote directory is used by ``env import --remote``.
+The same remote directory is used by ``env provision --from-file --remote``.
 
 Set the ``remote_import_dir`` config item to override the application's default,
 just like ``data_dir``:

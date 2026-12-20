@@ -10,7 +10,12 @@ from .base import (
 from .uv import UVProvisioner
 from .micromamba import MicromambaProvisioner
 from .docker import DockerProvisioner
-from .apptainer import ApptainerProvisioner, SingularityProvisioner
+from .apptainer import (
+    ApptainerProvisioner,
+    ApptainerSIFProvisioner,
+    SingularityProvisioner,
+    SingularitySIFProvisioner,
+)
 from .imported import ImportProvisioner
 
 __all__ = [
@@ -24,5 +29,7 @@ __all__ = [
     "DockerProvisioner",
     "ApptainerProvisioner",
     "SingularityProvisioner",
+    "ApptainerSIFProvisioner",
+    "SingularitySIFProvisioner",
     "ImportProvisioner",
 ]

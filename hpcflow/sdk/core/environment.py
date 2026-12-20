@@ -310,6 +310,23 @@ class Environment(JSONLike):
         """The method (e.g. `uv` or `import`) used to provision this environment, if any."""
         return self._installation_value("method")
 
+    @property
+    def provisioning_managed(self) -> bool:
+        """Whether provisioning controls this environment's installation.
+
+        False for hand-written definitions and for provisioned environments that use
+        existing software in place, such as imported definitions.
+        """
+        installation = (self.provisioning or {}).get("installation")
+        if not isinstance(installation, dict):
+            return False
+        if isinstance(installation.get("managed"), bool):
+            return installation["managed"]
+        # Records written before the managed flag was saved.
+        return installation.get("method") != "import" and not installation.get(
+            "current_environment"
+        )
+
     def _installation_value(self, key: str) -> str | None:
         installation = (self.provisioning or {}).get("installation")
         if isinstance(installation, dict):

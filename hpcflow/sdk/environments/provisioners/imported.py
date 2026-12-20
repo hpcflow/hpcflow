@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 class ImportProvisioner(EnvironmentProvisioner):
     method = "import"
+    managed = False
     settings = EnvironmentProvisioner.settings | {"source", "recipe", "check_commands"}
 
     def prepare(self, source: str, variables: Mapping[str, str]) -> None:

@@ -4365,11 +4365,29 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         return f"{import_dir.rstrip('/')}/{relative_path}"
 
     def provision_environments(
-        self, source: str | Path = "builtin://catalogue.yaml", **options: Any
+        self,
+        source: str | Path = "builtin://catalogue.yaml",
+        *,
+        from_file: str | Path | None = None,
+        **options: Any,
     ) -> list[dict[str, Any]]:
-        """Plan or provision execution environments from a site-owned manifest."""
-        from hpcflow.sdk.environments import provision_environments
+        """Plan or provision execution environments from a site-owned manifest.
 
+        If ``from_file`` is given, import the environment definitions in that YAML
+        file (path or URL) instead of reading a catalogue from ``source``.
+        """
+        from hpcflow.sdk.environments import provision_environments
+        from hpcflow.sdk.environments.catalogue import (
+            BUILTIN_CATALOGUE,
+            from_file_source,
+        )
+
+        if from_file is not None:
+            if str(source) != BUILTIN_CATALOGUE:
+                raise ValueError("Provide source or from_file, not both.")
+            source = from_file_source(
+                self.resolve_import_path(from_file, remote=options.pop("remote", False))
+            )
         return provision_environments(self, source, **options)
 
     def setup_site(self, site: str, **options: Any) -> dict[str, Any]:
@@ -4390,10 +4408,23 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
     ) -> Path:
         """Import one environment definition from a local or remote YAML file.
 
+        Deprecated: use :meth:`provision_environments` with ``from_file``, which
+        also records the import so that it is reported as an external environment.
+
         The imported definition is saved to the configured environment source file.
         Variable substitutions are applied only to the selected definition.
         If ``remote`` is True, resolve the path relative to ``remote_import_dir``.
         """
+        warnings.warn(
+            DeprecationWarning_(
+                "import_env_from_file() is deprecated.",
+                solution=(
+                    "Use provision_environments(names=[name], from_file=file_path) "
+                    "instead."
+                ),
+            ),
+            stacklevel=2,
+        )
         file_path = self.resolve_import_path(file_path, remote=remote)
         definitions = read_YAML_file(file_path, variables=False)
         if isinstance(definitions, dict):
@@ -4601,7 +4632,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         method: str | None = None,
     ) -> Table:
         """Generate a Rich table that shows details of all environments."""
-        headers = ["ID", "Name", "Specifiers", "Method", "Fingerprint"]
+        headers = ["ID", "Name", "Specifiers", "Method", "Managed", "Fingerprint"]
         if include_site:
             headers.append("Site")
         if include_label:
@@ -4619,6 +4650,11 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
                 name,
                 specifiers or "-",
                 env.provisioning_method or "-",
+                (
+                    "-"
+                    if env.provisioning_method is None
+                    else "yes" if env.provisioning_managed else "no"
+                ),
                 env.provisioning_fingerprint or "-",
             ]
             if include_site:

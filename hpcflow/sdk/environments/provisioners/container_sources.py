@@ -13,6 +13,25 @@ from ..binaries import file_sha256
 from .base import ProvisioningError
 
 
+def resolve_local_file(source: Any, catalogue: str) -> Path:
+    """Resolve a local artifact path from a catalogue without reading the file."""
+    if not isinstance(source, str) or not source or "://" in source:
+        raise ValueError("Container artifact source must be a local file path.")
+    path = Path(source).expanduser()
+    if not path.is_absolute():
+        if catalogue.startswith("builtin://"):
+            # Packaged catalogues take local paths from variables, so resolve them
+            # as command-line paths.
+            path = Path.cwd() / path
+        elif "://" in catalogue:
+            raise ValueError("A remote catalogue needs absolute local container paths.")
+        else:
+            path = Path(catalogue).resolve().parent / path
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Container source must be an ordinary file: {path}")
+    return path.resolve()
+
+
 def pin_local_file(
     value: Any, catalogue: str, *, extra: tuple[str, ...] = ()
 ) -> dict[str, Any]:
@@ -20,19 +39,7 @@ def pin_local_file(
         raise ValueError(
             "Local container sources need source and optional sha256 fields."
         )
-    source = value.get("source")
-    if not isinstance(source, str) or not source or "://" in source:
-        raise ValueError("Container artifact source must be a local file path.")
-    path = Path(source).expanduser()
-    if not path.is_absolute():
-        if "://" in catalogue:
-            raise ValueError(
-                "A packaged/remote catalogue needs absolute local container paths."
-            )
-        path = Path(catalogue).resolve().parent / path
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Container source must be an ordinary file: {path}")
-    path = path.resolve()
+    path = resolve_local_file(value.get("source"), catalogue)
     actual = file_sha256(path)
     expected = value.get("sha256") or actual
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):

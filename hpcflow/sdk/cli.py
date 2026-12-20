@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import click
+from click.core import ParameterSource
 from colorama import init as colorama_init
 from termcolor import colored  # type: ignore
 from typing import Any, TYPE_CHECKING
@@ -2679,6 +2680,15 @@ def _make_env_CLI(app: BaseApp):
         help="Catalogue or selection manifest (file, URL or builtin:// resource).",
     )
     @click.option(
+        "--from-file",
+        "from_file",
+        type=str,
+        help=(
+            "Import environment definitions from this YAML file (path or URL) "
+            "instead of a catalogue. Imported environments are external."
+        ),
+    )
+    @click.option(
         "--all",
         "all_envs",
         is_flag=True,
@@ -2745,6 +2755,15 @@ def _make_env_CLI(app: BaseApp):
         help="Save the selected provisioning method as an environment specifier.",
     )
     @click.option("--var", "variables", nargs=2, multiple=True)
+    @click.option(
+        "--in-place",
+        is_flag=True,
+        help=(
+            "Use an existing file, such as a SIF, where it is instead of copying it "
+            "into managed storage. The environment is then external: changes to the "
+            "file are not tracked."
+        ),
+    )
     @click.option("--dry-run", is_flag=True)
     @click.option(
         "--json", "as_json", is_flag=True, help="Print a machine-readable result."
@@ -2767,12 +2786,14 @@ def _make_env_CLI(app: BaseApp):
         show_choices,
         show_info,
         source,
+        from_file: str | None,
         remote,
         names,
         specifiers,
         method,
         with_method_specifier,
         variables,
+        in_place: bool,
         dry_run: bool,
         as_json: bool,
         show_log: bool,
@@ -2787,12 +2808,24 @@ def _make_env_CLI(app: BaseApp):
     ) -> None:
         """Provision named environments using the built-in catalogue by default.
 
-        Use --source for custom catalogues/selection manifests. --all may require
+        Use --source for custom catalogues/selection manifests, or --from-file to
+        import environment definitions from a YAML file. --all may require
         site-specific variables; it never silently skips missing requirements.
         """
         from hpcflow.sdk.environments import ProvisioningError
 
         names = tuple(dict.fromkeys((*environment_names, *names)))
+        if from_file is not None:
+            from hpcflow.sdk.environments.catalogue import from_file_source
+
+            context = click.get_current_context()
+            if context.get_parameter_source("source") not in (
+                None,  # set by ctx.invoke from 'env import'
+                ParameterSource.DEFAULT,
+            ):
+                raise click.UsageError("Choose --source or --from-file, not both.")
+            source = from_file_source(app.resolve_import_path(from_file, remote=remote))
+            remote = False
         if sum((all_envs, all_python, show_choices, show_info)) > 1:
             raise click.UsageError(
                 "Choose only one of --all, --all-python, --show or --info."
@@ -2820,6 +2853,7 @@ def _make_env_CLI(app: BaseApp):
             specifiers
             or method
             or with_method_specifier
+            or in_place
             or dry_run
             or uv_executable
             or micromamba_executable
@@ -2846,6 +2880,7 @@ def _make_env_CLI(app: BaseApp):
                 or wheels
                 or method
                 or with_method_specifier
+                or in_place
                 or show_log
                 or python_check_timeout is not None
                 or warn_on_validation_failure
@@ -2880,13 +2915,28 @@ def _make_env_CLI(app: BaseApp):
                 table.columns[1].overflow = "fold"
                 for row in rows:
                     methods = ", ".join(
-                        method + ("*" if method not in row["supported_methods"] else "")
+                        method
+                        + ("*" if method not in row["supported_methods"] else "")
+                        + (
+                            " (external)"
+                            if method in row.get("external_methods", [])
+                            else ""
+                        )
                         for method in row["methods"]
                     )
                     table.add_row(
                         row["name"],
                         ", ".join(
-                            f"{key}={value}" for key, value in row["specifiers"].items()
+                            [
+                                *(
+                                    f"{key}={value}"
+                                    for key, value in row["specifiers"].items()
+                                ),
+                                *(
+                                    f"{key}=<any>"
+                                    for key in row.get("accept_specifiers", [])
+                                ),
+                            ]
                         )
                         or "-",
                         "yes" if row["default"] else "",
@@ -2897,6 +2947,11 @@ def _make_env_CLI(app: BaseApp):
                     set(row["methods"]) - set(row["supported_methods"]) for row in rows
                 ):
                     click.echo("* Method declared for another platform.")
+                if any(row.get("external_methods") for row in rows):
+                    click.echo(
+                        "(external) Uses existing software in place; changes to it "
+                        "are not tracked."
+                    )
                 return
             with _provisioning_cli_output(
                 app,
@@ -2916,6 +2971,7 @@ def _make_env_CLI(app: BaseApp):
                     method=method,
                     with_method_specifier=with_method_specifier,
                     variables=dict(variables),
+                    in_place=in_place,
                     dry_run=dry_run,
                     uv_executable=uv_executable,
                     micromamba_executable=micromamba_executable,
@@ -2981,6 +3037,17 @@ def _make_env_CLI(app: BaseApp):
             click.echo("No application-verified provisioned environments found.")
             return
         for item in results:
+            specifiers = ", ".join(
+                f"{key}={value}" for key, value in sorted(item["specifiers"].items())
+            )
+            label = (
+                f'{item["environment"]} [{specifiers}]'
+                if specifiers
+                else item["environment"]
+            )
+            if item["status"] == "external":
+                click.echo(f"external: {label} ({item['note']})")
+                continue
             installed = item["installed_versions"]
             current = item["current_versions"]
             versions = "; ".join(
@@ -2993,14 +3060,6 @@ def _make_env_CLI(app: BaseApp):
                     ("application", app.package_name),
                     ("hpcflow", "hpcflow"),
                 )
-            )
-            specifiers = ", ".join(
-                f"{key}={value}" for key, value in sorted(item["specifiers"].items())
-            )
-            label = (
-                f'{item["environment"]} [{specifiers}]'
-                if specifiers
-                else item["environment"]
             )
             click.echo(f'{item["status"]}: {label} ({versions})')
             if item["reprovision_command"]:
@@ -3252,7 +3311,10 @@ def _make_env_CLI(app: BaseApp):
             replace=replace,
         )
 
-    @env.command("import")
+    @env.command(
+        "import",
+        deprecated="Use 'env provision NAME --from-file FILE_PATH' instead.",
+    )
     @click.argument("file_path")
     @click.option(
         "--remote",
@@ -3278,7 +3340,9 @@ def _make_env_CLI(app: BaseApp):
         help="Variable name and value to substitute in the selected environment.",
     )
     @env_add_replace_opt
+    @click.pass_context
     def import_env(
+        ctx: click.Context,
         file_path: str,
         name: str,
         specifier: tuple[tuple[str, str], ...],
@@ -3286,7 +3350,10 @@ def _make_env_CLI(app: BaseApp):
         replace: bool,
         remote: bool,
     ):
-        """Import an environment definition from a local or remote YAML file."""
+        """Import an environment definition from a local or remote YAML file.
+
+        Equivalent to 'env provision NAME --from-file FILE_PATH'.
+        """
         for option_name, option_values in (
             ("--specifier", specifier),
             ("--var", variables),
@@ -3296,14 +3363,14 @@ def _make_env_CLI(app: BaseApp):
                 raise click.BadParameter(
                     f"Each {option_name} key may only be specified once."
                 )
-
-        app.import_env_from_file(
-            file_path,
-            name,
-            specifiers=dict(specifier),
-            variables=dict(variables),
-            replace=replace,
+        ctx.invoke(
+            provision,
+            environment_names=(name,),
+            from_file=file_path,
             remote=remote,
+            specifiers=specifier,
+            variables=variables,
+            replace=replace,
         )
 
     @env.command("remove")

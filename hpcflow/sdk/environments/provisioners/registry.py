@@ -7,7 +7,12 @@ from .base import EnvironmentProvisioner
 from .uv import UVProvisioner
 from .micromamba import MicromambaProvisioner
 from .docker import DockerProvisioner
-from .apptainer import ApptainerProvisioner, SingularityProvisioner
+from .apptainer import (
+    ApptainerProvisioner,
+    ApptainerSIFProvisioner,
+    SingularityProvisioner,
+    SingularitySIFProvisioner,
+)
 from .imported import ImportProvisioner
 
 if TYPE_CHECKING:
@@ -23,6 +28,8 @@ def implementation_class(
         "docker": DockerProvisioner,
         "apptainer": ApptainerProvisioner,
         "singularity": SingularityProvisioner,
+        "apptainer-sif": ApptainerSIFProvisioner,
+        "singularity-sif": SingularitySIFProvisioner,
         "import": ImportProvisioner,
     }
     registry.update(app.env_implementation_classes)
