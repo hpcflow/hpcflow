@@ -4,7 +4,7 @@ How the pieces fit together
 The definitions live under ``template_components.task_schemas``.
 Each ``objective`` gives a schema its name; ``tasks[].schema`` selects it.
 An action's ``script`` names a Python file whose function has the same name as
-the file. The ``python_script`` executable comes from ``python_env``.
+the file. The ``python_script`` executable comes from ``python``.
 
 Here, ``script_data_in: direct`` passes parameter values to the function, and
 ``script_data_out: direct`` stores the returned output values.

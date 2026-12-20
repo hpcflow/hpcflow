@@ -20,15 +20,15 @@ Task sequence
 Prepare the example
 -------------------
 
-Configure ``matlab_env`` with the executable labels and MTEX functions selected
+Configure ``matlab`` with the executable labels and MTEX functions selected
 by both schemas. The ODF mixture has component fractions 0.4, 0.3 and 0.3: two
 unimodal components and a uniform contribution. Review how the installed MTEX
 script interprets Euler angles, Miller directions and halfwidths before adapting
 the component definitions.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 

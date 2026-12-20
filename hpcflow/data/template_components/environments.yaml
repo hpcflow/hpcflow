@@ -1,9 +1,9 @@
-- name: null_env
+- name: 'null'
   specifiers:
     is_built_in: true
   doc: The default system environment.
 
-- name: python_env
+- name: python
   specifiers:
     is_built_in: true
   executables:

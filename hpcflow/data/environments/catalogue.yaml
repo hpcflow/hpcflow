@@ -1,0 +1,10 @@
+schema_version: 1
+
+environments:
+  python:
+    implementations:
+      uv:
+        python: "3.13.18"
+        python_versions: ["3.13"]
+        requirements: uv/python.txt
+        check_imports: [numpy, scipy, h5py, zarr]

@@ -1,4 +1,4 @@
-Look for a report saying that ``python_env`` passed, followed by the Python
+Look for a report saying that ``python`` passed, followed by the Python
 interpreter path, application location and version. Check that these identify the
 installation you intend to use. Resolve verification failures before submitting.
 

@@ -47,7 +47,7 @@ Prepare the template
 --------------------
 
 Copy a fresh bundle into an empty working directory after completing
-:doc:`../install/configure`:
+:doc:`../install/configuration/python`:
 
 .. code-block:: console
 

@@ -151,7 +151,7 @@ def test_runtime_failure_does_not_register_environment(catalogue, monkeypatch):
     with pytest.raises(RuntimeError, match="daemon unavailable"):
         hf.provision_environments(catalogue)
     assert hf.config.config_file_contents == before
-    assert all(env.name != "docker_solver_env" for env in hf.envs)
+    assert not hf.envs.get_all(name="docker_solver")
 
 
 def test_success_registers_definition_and_verification_record(catalogue, image_calls):
@@ -165,7 +165,7 @@ def test_success_registers_definition_and_verification_record(catalogue, image_c
     assert IMAGE in executable.instances[0].command
     again = hf.provision_environments(catalogue)[0]
     assert again["status"] == "reused"
-    assert len([env for env in hf.envs if env.name == "docker_solver_env"]) == 1
+    assert len([env for env in hf.envs if env.name == "docker_solver"]) == 1
 
 
 def test_mutable_image_tag_rejected(catalogue):

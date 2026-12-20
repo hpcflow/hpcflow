@@ -13,15 +13,15 @@ See :doc:`generate_volume_element` to compare this method with DREAM.3D.
 Requirements
 ------------
 
-Register ``damask_parse_env`` with the ``python_script`` executable. Its Python
+Register ``damask_parse`` with the ``python_script`` executable. Its Python
 installation must contain MatFlow, DAMASK's Python package, NumPy and
 ``damask_parse``. This calculation uses DAMASK's Python grid operations; the
 schema does not invoke the ``DAMASK_grid`` mechanical solver or DREAM.3D.
 
-Configure the environment using :doc:`../install/environments` and check your
+Configure the environment using :doc:`../install/environments/existing-software` and check your
 execution resources before submitting. The examples use the configured scheduler
-and resource defaults. A verified ``python_env`` alone does not establish that
-``damask_parse_env`` is ready.
+and resource defaults. A verified ``python`` alone does not establish that
+``damask_parse`` is ready.
 
 Inputs and defaults
 -------------------

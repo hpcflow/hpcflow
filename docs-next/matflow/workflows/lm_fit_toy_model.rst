@@ -47,7 +47,7 @@ Task sequence
 Prepare the example
 -------------------
 
-Configure the ``python_env`` selected by the fitting schemas and ensure the
+Configure the ``python`` selected by the fitting schemas and ensure the
 script dependencies are installed. Verify the selected schemas are available in
 your MatFlow version; base Python setup does not check every scientific import.
 
@@ -57,8 +57,8 @@ references and ``stop_tol: 1e-10``. Review loop membership if adding or replacin
 tasks; ``combine_scripts: true`` also affects the execution artifacts.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 

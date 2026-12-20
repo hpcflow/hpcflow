@@ -39,6 +39,25 @@ def test_python_setup_puts_selected_interpreter_on_path(python_setup) -> None:
     assert path_entry in (python.setup or ())
 
 
+def test_python_setup_resolves_legacy_names_without_duplicate_definitions(
+    python_setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (environment,) = hf.env_configure_python(names=["python_env"])
+    assert environment.name == "python"
+    with monkeypatch.context() as patches:
+        patches.setattr(hf, "environment_name_suffix", None)
+        hf.env_configure_python(save=True)
+    path = hf.envs.get(name="python_env").source_file
+    assert isinstance(path, Path)
+    original = path.read_bytes()
+    hf.env_configure_python(save=True)
+    assert path.read_bytes() == original
+    assert hf.envs.get(name="python").name == "python_env"
+
+    hf.env_configure_python(save=True, replace=True)
+    assert hf.envs.get(name="python_env").name == "python"
+
+
 @pytest.mark.parametrize("change", ["setup", "executable", "secrets"])
 def test_changed_setup_requires_explicit_replace(python_setup, monkeypatch, change):
     hf.env_configure_python(save=True)
@@ -69,7 +88,7 @@ def test_multi_environment_conflict_does_not_partly_save(python_setup, monkeypat
     monkeypatch.setattr(hf, "get_env_setup", lambda shell: ["activate other-python"])
     with pytest.raises(EnvironmentAlreadyExists):
         hf.env_configure_python(save=True, python_env=False, names=["a", "z"])
-    assert not any(env.name == "a_env" for env in hf.envs)
+    assert not hf.envs.get_all(name="a")
     assert path.read_bytes() == original
 
 

@@ -15,14 +15,14 @@ Requirements
 ------------
 
 Install DREAM.3D with a ``PipelineRunner`` compatible with the generated JSON
-pipeline and register ``dream_3D_env``. That environment must expose the
+pipeline and register ``dream_3D``. That environment must expose the
 ``dream_3D_runner`` executable label. The input-file generator and output parser
 also need their Python dependencies, including NumPy, h5py and ``damask_parse``,
 available where those scripts run. Installing MatFlow or configuring
-``python_env`` alone does not provide DREAM.3D.
+``python`` alone does not provide DREAM.3D.
 
-See :doc:`../install/environments` for environment registration and
-:doc:`../user-guide/configuration` for local or cluster resources. These examples
+See :doc:`../install/environments/existing-software` for environment registration and
+:doc:`../install/configuration/local-and-cluster` for local or cluster resources. These examples
 use your configured execution resources; check scheduler and core settings
 before submission.
 

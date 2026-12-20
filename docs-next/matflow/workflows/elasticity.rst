@@ -35,7 +35,7 @@ two tasks. Individual points are not separate workflow elements.
 Run the bundled example
 -----------------------
 
-Complete :doc:`../install/configure` with a MatFlow/SDK version containing the
+Complete the :ref:`quick setup <quick-setup>` with a MatFlow/SDK version containing the
 bundled demo and output-table commands, then copy into a writable directory:
 
 .. code-block:: console

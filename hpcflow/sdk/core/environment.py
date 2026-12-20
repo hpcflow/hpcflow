@@ -134,19 +134,18 @@ class Executable(JSONLike):
         )
 
     def __eq__(self, other: Any) -> bool:
-        return (
-            isinstance(other, self.__class__)
-            and self.label == other.label
-            and self.instances == other.instances
-            and (
-                (
-                    self.environment
-                    and other.environment
-                    and self.environment.name == other.environment.name
-                )
-                or (not self.environment and not other.environment)
-            )
-        )
+        if (
+            not isinstance(other, self.__class__)
+            or self.label != other.label
+            or self.instances != other.instances
+        ):
+            return False
+        environment = self.environment
+        other_environment = other.environment
+        if environment is None or other_environment is None:
+            return environment is other_environment
+        canonical_name = self._app.canonical_environment_name
+        return canonical_name(environment.name) == canonical_name(other_environment.name)
 
     @property
     def environment(self) -> Environment | None:

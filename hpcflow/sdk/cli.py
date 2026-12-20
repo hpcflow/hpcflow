@@ -3369,8 +3369,8 @@ def _make_env_CLI(app: BaseApp):
         "--name",
         multiple=True,
         help=(
-            "In addition to the `python_env` set up these other named environments "
-            '(suffixed by "_env"), also with a `python_script` executable.'
+            "Also set up these additional named environments with a "
+            "`python_script` executable."
         ),
     )
     @click.option(
@@ -3407,7 +3407,12 @@ def _make_env_CLI(app: BaseApp):
         """Verify execution using configured environments on this machine."""
 
     @check_env.command("python")
-    @click.option("-n", "--name", default="python_env", show_default=True)
+    @click.option(
+        "-n",
+        "--name",
+        default=app.canonical_environment_name("python_env"),
+        show_default=True,
+    )
     @click.option("-s", "--specifier", nargs=2, multiple=True)
     @click.option("--shell", type=click.Choice(["bash", "powershell"]))
     @click.option(

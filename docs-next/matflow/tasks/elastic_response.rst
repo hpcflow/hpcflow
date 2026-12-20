@@ -10,8 +10,8 @@ Availability and execution
 
 This schema is defined in the copied teaching demo's ``template_components``;
 it is not a globally registered built-in schema. Keep that definition and the
-supporting scripts when reusing the examples. It uses ``python_env`` and the
-``python_script`` executable. Complete :doc:`../install/configure` first.
+supporting scripts when reusing the examples. It uses ``python`` and the
+``python_script`` executable. Complete the :ref:`quick setup <quick-setup>` first.
 
 Inputs
 ------

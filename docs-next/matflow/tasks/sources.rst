@@ -10,7 +10,9 @@ The teaching-schema pages continue to use their versioned demo snapshots.
 for the repository commit, source paths, local-change flag and SHA-256 hashes.
 Hashes use UTF-8 content with normalised newlines. The selected schemas and
 scripts came from unchanged files at the recorded commit; unrelated working-tree
-changes are not included.
+changes are not included. Older environment names ending in ``_env`` are
+preserved in these snapshots and resolve to the same environments as the
+unsuffixed names used in current examples.
 
 .. literalinclude:: _sources/manifest.json
    :language: json

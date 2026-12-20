@@ -355,9 +355,8 @@ def test_raise_missing_env(tmp_path) -> None:
     [("solver_env", "solver"), ("solver", "solver_env")],
 )
 def test_submission_resolves_environment_alias(
-    tmp_path, reload_template_components, monkeypatch, schema_name, registered_name
+    tmp_path, reload_template_components, schema_name, registered_name
 ) -> None:
-    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
     hf.envs.add_object(hf.Environment(name=registered_name, specifiers={"version": "1"}))
     schema = hf.TaskSchema(
         objective="alias_submission",

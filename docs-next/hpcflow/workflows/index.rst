@@ -27,7 +27,7 @@ Choose a theme
 Before running an example
 -------------------------
 
-Complete :doc:`../install/configure`, then check the example's additional
+Complete :doc:`../install/configuration/python`, then check the example's additional
 software and input-data requirements. The Python-only teaching workflows are
 the shortest route to a first result. External solver examples require their
 named execution environments and appropriate local or cluster resources.

@@ -9,5 +9,6 @@ for built-in component definitions.
 The `existing how-to guides <https://hpcflow.github.io/docs/stable/user/how_to/index.html>`_
 contain the detailed syntax while it is being migrated.
 
-See :doc:`../../install/provisioning` for a diagram of the environment-provisioning
-model in development.
+See :doc:`../../install/environments/existing-software` for registering an
+environment definition, or :doc:`../../install/environments/provisioning` to
+provision a managed Python environment.

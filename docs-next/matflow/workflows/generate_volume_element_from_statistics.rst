@@ -29,10 +29,10 @@ more memory and computation.
 Requirements and preparation
 ----------------------------
 
-Configure ``dream_3D_env`` and its ``dream_3D_runner`` executable label, plus the
+Configure ``dream_3D`` and its ``dream_3D_runner`` executable label, plus the
 Python dependencies needed for pipeline generation and output parsing. Configure
 the environment required by ``visualise_VE_VTK`` as well. Installing MatFlow does
-not install these tools; see :doc:`../install/environments`.
+not install these tools; see :doc:`../install/environments/existing-software`.
 
 Read the :doc:`task-schema guide <../tasks/generate_volume_element_from_statistics>`
 for input types, units, defaults and grain-size/ODF settings. In particular,

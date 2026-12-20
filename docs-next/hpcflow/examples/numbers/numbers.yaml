@@ -26,7 +26,7 @@ template_components:
           script_data_out: direct
           script_exe: python_script
           environments:
-            - environment: python_env
+            - environment: python
     - objective: square_numbers
       inputs:
         - parameter: demo_numbers
@@ -38,7 +38,7 @@ template_components:
           script_data_out: direct
           script_exe: python_script
           environments:
-            - environment: python_env
+            - environment: python
     - objective: summarise_numbers
       inputs:
         - parameter: demo_squared_numbers
@@ -50,7 +50,7 @@ template_components:
           script_data_out: direct
           script_exe: python_script
           environments:
-            - environment: python_env
+            - environment: python
 
 tasks:
   - schema: generate_numbers

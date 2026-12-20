@@ -396,12 +396,21 @@ def test_environments_merge_simple():
     [("solver_env", "solver"), ("solver", "solver_env")],
 )
 def test_environment_alias_specifiers_reach_workflow(
-    monkeypatch, tmp_path, action_name, requested_name
+    tmp_path, action_name, requested_name
 ):
-    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
     schema = hf.TaskSchema(
         objective="alias_test",
-        actions=[hf.Action(environments=[hf.ActionEnvironment(action_name)])],
+        actions=[
+            hf.Action(
+                environments=[hf.ActionEnvironment(action_name)],
+                rules=[
+                    hf.ActionRule(
+                        path=f"resources.environments.{requested_name}.version",
+                        condition={"value.equal_to": "1"},
+                    )
+                ],
+            )
+        ],
         environment_presets={"site": {requested_name: {"version": "1"}}},
     )
     template = hf.WorkflowTemplate(
@@ -417,6 +426,7 @@ def test_environment_alias_specifiers_reach_workflow(
         "version": "1",
     }
     assert iteration.get_resources(action)["environments"][action_name]["version"] == "1"
+    assert action.rules[0].test(iteration)
 
     with pytest.raises(ValueError, match="Multiple equivalent"):
         hf.WorkflowTemplate(

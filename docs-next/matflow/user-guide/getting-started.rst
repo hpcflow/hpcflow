@@ -2,8 +2,8 @@ Getting started
 ===============
 
 Follow this short sequence to run a local workflow, inspect its outputs and make
-a small change. First complete :doc:`../install/configure`: the application must
-be installed and its Python execution environment must pass verification.
+a small change. First complete the :ref:`quick setup <quick-setup>`: MatFlow must
+be installed and its Python environments provisioned.
 
 .. toctree::
    :maxdepth: 1

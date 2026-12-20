@@ -20,8 +20,8 @@ Task sequence
 Prepare the example
 -------------------
 
-Configure ``cipher_processing_env`` for input generation and output parsing,
-and ``cipher_env`` with the ``cipher`` executable for simulation. Check
+Configure ``cipher_processing`` for input generation and output parsing,
+and ``cipher`` with the ``cipher`` executable for simulation. Check
 compatibility with the CIPHER input format used by your installed schemas.
 
 Review ``materials``, ``interfaces`` and ``solution_parameters`` together:
@@ -35,8 +35,8 @@ the input-generation schema's optional ``random_seed``; it does not by itself
 establish reproducibility of every random preparation step.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 

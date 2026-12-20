@@ -73,15 +73,20 @@ def page_context(app, pagename, templatename, context, doctree):
                 for css in item.get("class", [])
             ]
     navigation = get_navigation_tree(str(children) if children else "")
-    if target == "user-guide/index":
+    permanent_groups = {
+        "user-guide/index": ("user-guide/features/index",),
+        "install/index": (
+            "install/configuration/index",
+            "install/environments/index",
+        ),
+    }.get(target, ())
+    if permanent_groups:
         navigation_tree = BeautifulSoup(navigation, "html.parser")
-        features = navigation_tree.find(
-            "a", href=context["pathto"]("user-guide/features/index")
-        )
-        if features is not None:
-            group = features.parent
-            # Features are a permanent list within the guide, rather than a
-            # collapsible group. Keep Furo's current-page and ancestor styling.
+        for docname in permanent_groups:
+            link = navigation_tree.find("a", href=context["pathto"](docname))
+            if link is None or (group := link.parent) is None:
+                continue
+            # Remove the toggle without changing Furo's current-page styling.
             for toggle in group.find_all(["input", "label"], recursive=False):
                 toggle.decompose()
             group["class"] = [

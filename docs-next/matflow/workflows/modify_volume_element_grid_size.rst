@@ -21,14 +21,14 @@ Task sequence
 Prepare the example
 -------------------
 
-Configure the ``damask_parse_env`` required by generation, modification and
+Configure the ``damask_parse`` required by generation, modification and
 export. No DREAM.3D or DAMASK mechanical solve is part of this template. The
 physical domain remains the unit cube; ``new_grid_size`` changes voxel counts.
 See :doc:`../tasks/generate_volume_element_from_voronoi` for generation inputs.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 

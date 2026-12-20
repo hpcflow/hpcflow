@@ -79,7 +79,7 @@
 
     .. code-block:: yaml
 
-      - name: python_env
+      - name: python
         executables:
           - label: python_script
             instances:

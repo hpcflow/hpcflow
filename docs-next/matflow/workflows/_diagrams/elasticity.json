@@ -2,11 +2,11 @@
   "format": 1,
   "title": "Elastic response and modulus",
   "sources": {
-    "matflow/examples/elasticity/elasticity.yaml": "eea643f475cc21c0ae9da5acb0e5943bfa19448f462edca57a4149b2bde013e9"
+    "matflow/examples/elasticity/elasticity.yaml": "b161f6b934263f01b8646818c0328c872057542e8e7eff8814f10ead8a717f49"
   },
   "resolver": {
-    "engine_commit": "98986b24d01c64b3beee7c50c63093d326ee669b",
-    "engine_version": "0.5.0a8",
+    "engine_commit": "e97ee6a28f0f55397bc207b1ee4d98318508f437",
+    "engine_version": "0.5.1a0",
     "component_commit": null
   },
   "scope": "initial element iteration; no tasks executed or submitted",

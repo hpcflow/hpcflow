@@ -35,7 +35,7 @@ schemas under :doc:`../tasks/index` for types and alternative parameterisations.
 Run the bundled example
 -----------------------
 
-After :doc:`../install/configure`, copy the demo into a writable directory:
+After :doc:`../install/configuration/python`, copy the demo into a writable directory:
 
 .. code-block:: console
 

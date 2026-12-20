@@ -14,6 +14,22 @@ from hpcflow.sdk.environments import plan_environments, ProvisioningError
 from hpcflow.sdk.environments.catalogue import describe_catalogue
 
 
+@pytest.mark.parametrize("selection", [("python",), ("python_env",), ("--all-python",)])
+def test_builtin_python_provisioning(
+    selection: tuple[str, ...], tmp_path: Path, modifiable_config: None
+) -> None:
+    root = tmp_path / "not-created"
+    command = _make_env_CLI(hf)[0]
+    result = CliRunner().invoke(
+        command, ["provision", *selection, "--dry-run", "--json", "--root", str(root)]
+    )
+    assert result.exit_code == 0, result.output
+    (item,) = json.loads(result.output)
+    assert item["name"] == "python"
+    assert item["method"] == "uv"
+    assert not root.exists()
+
+
 @pytest.fixture
 def catalogue(tmp_path, modifiable_config, monkeypatch):
     monkeypatch.setattr(hf, "_user_data_dir", tmp_path / "app-data")
@@ -141,7 +157,7 @@ def test_show_and_info_never_plan_install_read_locks_or_bootstrap(
     command = _make_env_CLI(hf)[0]
     result = CliRunner().invoke(command, ["provision", "--source", str(path), "--show"])
     assert result.exit_code == 0, result.output
-    assert "versioned_env" in result.output and "3.0" in result.output
+    assert "versioned" in result.output and "3.0" in result.output
     root = tmp_path / "not-created"
     result = CliRunner().invoke(command, ["provision", "--info", "--root", str(root)])
     assert result.exit_code == 0, result.output

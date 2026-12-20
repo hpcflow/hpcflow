@@ -8,10 +8,12 @@ inspects the example; the scripts contain only the calculations.
 Before you start
 ----------------
 
-Complete :doc:`../install/configure`, including the Python execution check, and
-keep that Python environment activated. Use a writable directory for the example
-and its results. This walkthrough runs locally on one core, without a cluster
-account or external solver.
+Register :doc:`your current Python installation <../install/configuration/python>`
+or :doc:`provision a managed environment <../install/environments/provisioning>`,
+including the Python execution check. Keep the virtual environment where you
+installed hpcflow activated. Use a writable directory for the example and its
+results. This walkthrough runs locally on one core, without a cluster account
+or external solver.
 
 .. shared-include:: first-run/copy-demo.rst.inc
 
@@ -90,7 +92,7 @@ supply a new workflow name with ``--name``.
 .. shared-include:: first-run/troubleshooting.rst.inc
 
 For command-not-found errors or Python verification failures, see
-:doc:`../install/configure`.
+:doc:`../install/configuration/python`.
 
 Next, :doc:`adapt-demo` to change one input and compare the result.
 Use :doc:`features/tasks` to understand how the template connects its calculations.

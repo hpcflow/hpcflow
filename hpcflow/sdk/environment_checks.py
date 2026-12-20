@@ -54,7 +54,7 @@ def _quote(value: str, shell: str) -> str:
 
 def check_python_environment(
     app: BaseApp,
-    name: str = "python_env",
+    name: str | None = None,
     *,
     specifiers: Mapping[str, str] | None = None,
     shell: str | None = None,
@@ -80,6 +80,8 @@ def check_python_environment(
     for module in modules:
         if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", module):
             raise ValueError(f"Invalid Python module name: {module!r}")
+    if name is None:
+        name = app.canonical_environment_name("python_env")
     if environment is None:
         environment = app.envs.get(name=name, **(specifiers or {}))
     try:

@@ -25,7 +25,7 @@ the scripts convert explicitly using 1 GPa = 1000 MPa.
    </div>
 
 Continue from :doc:`../first-run` with your copied ``elasticity/`` directory
-and verified ``python_env``. The same files are available as a
+and verified ``python``. The same files are available as a
 :download:`versioned example download <../../examples/elasticity.zip>`; extracting
 it creates the ``elasticity/`` directory, with no additional launcher script.
 

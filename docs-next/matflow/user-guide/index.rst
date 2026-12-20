@@ -15,6 +15,5 @@ follow :doc:`../install/index` before starting the exercises.
    features/index
    tutorials/index
    workflow-design
-   configuration
    components
    editor

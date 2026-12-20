@@ -2,7 +2,7 @@ Getting started
 ===============
 
 Follow this short sequence to run a local workflow, inspect its outputs and make
-a small change. First complete :doc:`../install/configure`: the application must
+a small change. First complete :doc:`../install/configuration/python`: the application must
 be installed and its Python execution environment must pass verification.
 
 .. toctree::

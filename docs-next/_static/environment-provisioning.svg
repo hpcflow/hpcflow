@@ -32,7 +32,7 @@
     <rect class="teal" x="32" y="136" width="4" height="43"/>
     <text x="54" y="153" class="label teal">WORKFLOW / CALLER</text>
     <text x="54" y="191" class="title">Required environments</text>
-    <text x="54" y="228" class="code">damask_parse_env</text>
+    <text x="54" y="228" class="code">damask_parse</text>
     <text x="54" y="259" class="body">Version + executable labels</text>
     <text x="54" y="311" class="small">Logical names used by tasks</text>
   </g>

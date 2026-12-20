@@ -10,7 +10,7 @@ Build materials-science workflows from reusable tasks. Connect microstructure ge
 .. grid:: 1 2 2 2
    :gutter: 3
 
-   .. grid-item-card:: Install & setup
+   .. grid-item-card:: Install
       :link: install/index
       :link-type: doc
 

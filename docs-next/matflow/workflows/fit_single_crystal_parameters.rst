@@ -81,11 +81,11 @@ sequence: the fitting script needs it to assess the simulated trial.
 Requirements and input data
 ---------------------------
 
-Configure the DAMASK solver environment, ``damask_parse_env`` for preparation
-and parsing, and ``formable_env`` for CSV import and fitting. Use compatible
+Configure the DAMASK solver environment, ``damask_parse`` for preparation
+and parsing, and ``formable`` for CSV import and fitting. Use compatible
 MatFlow, Formable and DAMASK versions containing the task behaviour recorded in
 the source snapshot; older releases may differ. Follow
-:doc:`../install/environments` and :doc:`../user-guide/configuration` to describe
+:doc:`../install/environments/existing-software` and :doc:`../install/configuration/local-and-cluster` to describe
 software paths and execution resources.
 
 The YAML references ``<<demo_data_file:surfalex_tensile_test.csv>>``. Obtain the

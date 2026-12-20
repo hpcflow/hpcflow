@@ -1,7 +1,7 @@
 {
   "format": 1,
   "source": "hpcflow/docs-next/shared",
-  "content_revision": "74615979a781d1ba2d1d01005fc08b34ee0e6d3ee5709b44add2281ab45b1de6",
+  "content_revision": "3b8ab43f5e309e08312b5787a6e98995f3cdd08b9a2e5a935dc23a518c3b8aab",
   "files": [
     "features/actions.rst.inc",
     "features/command-files.rst.inc",
@@ -23,7 +23,6 @@
     "setup/check.rst.inc",
     "setup/environment-terminology.rst.inc",
     "setup/prerequisites.rst.inc",
-    "setup/provisioning.rst.inc",
     "setup/troubleshooting.rst.inc"
   ]
 }

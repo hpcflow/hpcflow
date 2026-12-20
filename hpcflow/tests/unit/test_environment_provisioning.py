@@ -214,7 +214,7 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     assert first[0]["verified"] is True
     assert installer.call_count == 4
     assert any("--require-hashes" in call.args[0] for call in installer.call_args_list)
-    assert probe.call_args.kwargs["environment"].name == "provision_test_env"
+    assert probe.call_args.kwargs["environment"].name == "provision_test"
     environment = hf.envs.get(name="provision_test_env", site="test")
     assert "python" in environment.executables[0].instances[0].command
     sources = list(hf.config.environment_sources)
@@ -224,7 +224,7 @@ def test_create_verify_register_then_reuse(manifest, tmp_path, installation):
     assert installer.call_count == 5
     assert probe.call_count == 2
     assert hf.config.environment_sources == sources
-    assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
+    assert len([env for env in hf.envs if env.name == "provision_test"]) == 1
 
 
 def test_method_specifier_keeps_provisioned_methods_side_by_side(
@@ -325,7 +325,7 @@ def test_environment_status_reports_stale_versions_and_refresh_command(
     assert result.exit_code == 0, result.output
     specifiers = "method=uv, site=test" if with_method_specifier else "site=test"
     assert result.output.startswith(
-        f"current: provision_test_env [{specifiers}] (hpcflow {hf.version}; "
+        f"current: provision_test [{specifiers}] (hpcflow {hf.version}; "
         f"hpcflow {engine_version})"
     )
 
@@ -530,7 +530,7 @@ def test_failure_cleans_new_prefix_without_registering(
     with pytest.raises(RuntimeError, match="failed"):
         provision.apply_plan(hf, plan)
     assert plan.prefix is not None and not plan.prefix.exists()
-    assert not any(env.name == "provision_test_env" for env in hf.envs)
+    assert not hf.envs.get_all(name="provision_test")
     assert not list((root / "locks").glob("*.lock"))
 
 
@@ -1191,7 +1191,7 @@ def test_import_backend_registers_recipe_without_installer(
     assert result[0]["verified"] is False
     assert hf.envs.get(name="provision_test_env", site="test").setup == ("echo site",)
     hf.provision_environments(manifest, method="import")
-    assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
+    assert len([env for env in hf.envs if env.name == "provision_test"]) == 1
     bootstrap.assert_not_called()
 
 
@@ -1475,7 +1475,7 @@ def test_cli_dry_run_and_errors(manifest, tmp_path, modifiable_config):
     assert readable.exit_code == 0, readable.output
     assert "Provisioning plan:" in readable.output
     assert re.search(
-        r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", readable.output
+        r"provision_test\s+site=test\s+uv\s+\w{20}\s+planned", readable.output
     )
     assert "Provisioning completed successfully" not in readable.output
     result = runner.invoke(
@@ -1507,7 +1507,7 @@ def test_cli_site_setup_plan(manifest: Path, tmp_path: Path) -> None:
     assert "Site setup plan: test-site" in result.stdout
     assert f"Profile: {profile}" in result.stdout
     assert re.search(
-        r"provision_test_env\s+site=test\s+uv\s+\w{20}\s+planned", result.stdout
+        r"provision_test\s+site=test\s+uv\s+\w{20}\s+planned", result.stdout
     )
 
     structured = runner.invoke(cli, [*args, "--json"])
@@ -1596,8 +1596,8 @@ def test_cli_site_setup_progress(
     assert result.exit_code == 0, result.output
 
     messages = [
-        "[1/2] Provisioning native_env via import...",
-        "[2/2] Provisioning provision_test_env via uv...",
+        "[1/2] Provisioning native via import...",
+        "[2/2] Provisioning provision_test via uv...",
     ]
     (log,) = (tmp_path / "logs").glob("provision-*.log")
     assert [
@@ -1679,7 +1679,7 @@ def test_cli_provision_summary_and_json(manifest, tmp_path, installation):
     assert data[0]["status"] == "reused"
     assert data[0]["specifiers"] == {"site": "test"}
     assert re.search(
-        rf"provision_test_env\s+site=test\s+uv\s+{data[0]['fingerprint']}\s+created\s+yes",
+        rf"provision_test\s+site=test\s+uv\s+{data[0]['fingerprint']}\s+created\s+yes",
         table,
     )
     assert "resolution" not in data[0]
@@ -1829,7 +1829,7 @@ def test_conflicting_environment_requires_replace(manifest, tmp_path, installati
     assert installer.call_count == 4
     result = hf.provision_environments(manifest, root=root, replace=True)
     assert result[0]["status"] == "created"
-    assert len([env for env in hf.envs if env.name == "provision_test_env"]) == 1
+    assert len([env for env in hf.envs if env.name == "provision_test"]) == 1
 
 
 def test_import_does_not_substitute_unselected_recipes(manifest, tmp_path):
@@ -2828,11 +2828,11 @@ def test_environment_name_aliases_and_ambiguity(monkeypatch):
     legacy = hf.Environment(name="solver_env", specifiers={"version": "1"})
     modern = hf.Environment(name="solver", specifiers={"version": "2"})
     environments = hf.EnvironmentsList([legacy, modern])
-    assert environments.get("solver_env") is legacy
-    with pytest.raises(ValueError):
-        environments.get("solver", version="1")
-
-    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    with monkeypatch.context() as patches:
+        patches.setattr(hf, "environment_name_suffix", None)
+        assert environments.get("solver_env") is legacy
+        with pytest.raises(ValueError):
+            environments.get("solver", version="1")
     assert environments.get("solver", version="1") is legacy
     assert environments.get(name="solver_env", version="2") is modern
     assert hf.Environment(name="solver", specifiers={"version": "1"}) in environments
@@ -2872,10 +2872,11 @@ def test_alias_catalogue_and_site_selection(catalogue_package, tmp_path, monkeyp
 
 
 def test_provision_alias_replaces_legacy_definition(manifest, tmp_path, monkeypatch):
-    hf.provision_environments(manifest, prefer=["import"], root=tmp_path / "managed")
+    with monkeypatch.context() as patches:
+        patches.setattr(hf, "environment_name_suffix", None)
+        hf.provision_environments(manifest, prefer=["import"], root=tmp_path / "managed")
     assert hf.envs.get(name="provision_test_env").name == "provision_test_env"
 
-    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
     result = hf.provision_environments(
         manifest,
         names=["provision_test_env"],
@@ -2910,10 +2911,11 @@ def test_alias_provision_requires_replace_for_different_definition(
 
 
 def test_alias_duplicate_definitions_require_resolution(manifest, tmp_path, monkeypatch):
-    for name in ("provision_test", "provision_test_env"):
-        hf.save_env(hf.Environment(name=name, specifiers={"site": "test"}, setup=name))
-        hf._load_template_components("environments")
-    monkeypatch.setattr(hf, "environment_name_suffix", "_env")
+    with monkeypatch.context() as patches:
+        patches.setattr(hf, "environment_name_suffix", None)
+        for name in ("provision_test", "provision_test_env"):
+            hf.save_env(hf.Environment(name=name, specifiers={"site": "test"}, setup=name))
+            hf._load_template_components("environments")
     with pytest.raises(ObjectListMultipleMatchError, match="equivalent"):
         hf.show_env(name="provision_test", specifiers={"site": "test"})
     with pytest.raises(provision.ProvisioningError, match="Multiple equivalent"):
@@ -3504,11 +3506,11 @@ def python_suite(tmp_path):
     data = {
         "schema_version": 1,
         "environments": {
-            "base_env": uv_env("base.txt"),
-            "plot_env": uv_env("plot.txt"),
-            "new_env": uv_env("new.txt"),
-            "old_env": uv_env("old.txt", "3.11", ["3.11"]),
-            "native_env": {"implementations": {"import": {"source": "recipes.yaml"}}},
+            "base": uv_env("base.txt"),
+            "plot": uv_env("plot.txt"),
+            "new": uv_env("new.txt"),
+            "old": uv_env("old.txt", "3.11", ["3.11"]),
+            "native": {"implementations": {"import": {"source": "recipes.yaml"}}},
         },
     }
     path = tmp_path / "suite.yaml"
@@ -3560,19 +3562,19 @@ def test_all_python_uses_fewest_managed_installations(python_suite, tmp_path):
             hf, python_suite, python_only=True, root=tmp_path / "managed"
         )
     }
-    assert set(plans) == {"base_env", "plot_env", "new_env", "old_env"}
-    base, plot = plans["base_env"], plans["plot_env"]
+    assert set(plans) == {"base", "plot", "new", "old"}
+    base, plot = plans["base"], plans["plot"]
     assert base.fingerprint == plot.fingerprint and base.prefix == plot.prefix
-    assert base.shared_by == ("base_env", "plot_env")
+    assert base.shared_by == ("base", "plot")
     assert base.requirements == (
         b"numpy==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n"
         b"pandas==2.0 \\\n    --hash=sha256:p2\n"
         b"plot==1.0 \\\n    --hash=sha256:pl\n"
     )
-    assert plans["new_env"].fingerprint != base.fingerprint
-    assert plans["old_env"].fingerprint not in {
+    assert plans["new"].fingerprint != base.fingerprint
+    assert plans["old"].fingerprint not in {
         base.fingerprint,
-        plans["new_env"].fingerprint,
+        plans["new"].fingerprint,
     }
     assert not any(plan.current_environment for plan in plans.values())
 
@@ -3585,7 +3587,7 @@ def test_setup_includes_catalogue_python_environments(python_suite: Path, tmp_pa
             "schema_version": 1,
             "catalogue": python_suite.name,
             "environments": {
-                "new_env": {
+                "new": {
                     "prefer": ["import"],
                     "implementations": {"import": {"source": "site-recipes.yaml"}},
                 }
@@ -3594,25 +3596,25 @@ def test_setup_includes_catalogue_python_environments(python_suite: Path, tmp_pa
         tmp_path / "selection.yaml",
     )
     write_YAML_file(
-        [{"name": "new_env", "setup": "echo site"}], tmp_path / "site-recipes.yaml"
+        [{"name": "new", "setup": "echo site"}], tmp_path / "site-recipes.yaml"
     )
     root = tmp_path / "managed"
     result = hf.setup_site("test-site", profile=profile, root=root, dry_run=True)
     plans = {plan["name"]: plan for plan in result["environments"]}
     assert len(plans) == len(result["environments"])
-    assert set(plans) == {"base_env", "plot_env", "new_env", "old_env"}
-    assert plans["new_env"]["method"] == "import"
-    assert plans["new_env"]["prefix"] is None
-    assert plans["base_env"]["prefix"] == plans["plot_env"]["prefix"]
-    assert set(plans["base_env"]["shared_by"]) == {"base_env", "plot_env"}
-    assert plans["old_env"]["prefix"] != plans["base_env"]["prefix"]
+    assert set(plans) == {"base", "plot", "new", "old"}
+    assert plans["new"]["method"] == "import"
+    assert plans["new"]["prefix"] is None
+    assert plans["base"]["prefix"] == plans["plot"]["prefix"]
+    assert set(plans["base"]["shared_by"]) == {"base", "plot"}
+    assert plans["old"]["prefix"] != plans["base"]["prefix"]
     assert not root.exists()
 
 
 def test_conflicting_named_environments_suggest_all_python(python_suite):
     with pytest.raises(provision.ProvisioningError, match="--all-python"):
         provision.plan_environments(
-            hf, python_suite, names=["base_env", "new_env"], use_current=True
+            hf, python_suite, names=["base", "new"], use_current=True
         )
 
 
@@ -3631,16 +3633,16 @@ def test_use_current_installs_largest_compatible_group(
         )
     }
     current = [name for name, plan in plans.items() if plan.current_environment]
-    assert current == ["base_env", "plot_env"]
+    assert current == ["base", "plot"]
     for name in current:
         assert plans[name].prefix == Path(sys.prefix)
         assert plans[name].application_packages == ()
         assert plans[name].provider.interpreter == Path(sys.executable)
-    assert plans["new_env"].prefix.is_relative_to(tmp_path / "managed")
-    assert plans["old_env"].prefix.is_relative_to(tmp_path / "managed")
+    assert plans["new"].prefix.is_relative_to(tmp_path / "managed")
+    assert plans["old"].prefix.is_relative_to(tmp_path / "managed")
     with pytest.raises(provision.ProvisioningError, match="not supported"):
         provision.plan_environments(
-            hf, python_suite, names=["base_env", "old_env"], use_current=True
+            hf, python_suite, names=["base", "old"], use_current=True
         )
 
 
@@ -3649,7 +3651,7 @@ def test_use_current_refuses_base_interpreter(python_suite, monkeypatch):
     monkeypatch.delenv("CONDA_PREFIX", raising=False)
     with pytest.raises(provision.ProvisioningError, match="base interpreter"):
         provision.plan_environments(
-            hf, python_suite, names=["base_env"], use_current=True
+            hf, python_suite, names=["base"], use_current=True
         )
 
 
@@ -3659,7 +3661,7 @@ def test_use_current_installs_lock_without_new_environment(
     monkeypatch.setattr(sys, "base_prefix", "base-interpreter")
     installer, _ = installation
     hf.provision_environments(
-        python_suite, names=["base_env"], use_current=True, root=tmp_path / "managed"
+        python_suite, names=["base"], use_current=True, root=tmp_path / "managed"
     )
     commands = [call.args[0] for call in installer.call_args_list]
     assert not any("venv" in command for command in commands)
@@ -3672,7 +3674,7 @@ def test_use_current_installs_lock_without_new_environment(
 @pytest.mark.parametrize(
     "arguments,message",
     [
-        (["--all-python", "--name", "base_env"], "not more than one"),
+        (["--all-python", "--name", "base"], "not more than one"),
         (["--all", "--all-python"], "only one of"),
         (["--use-current"], "use the current"),
     ],

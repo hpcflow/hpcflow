@@ -17,7 +17,7 @@ An action command string, ``COMMAND_STRING``, determines what the action should 
             outputs: ...
             actions:
               - environments:
-                  any: python_env
+                  any: python
                 commands:
                   - command: COMMAND_STRING
 
@@ -31,7 +31,7 @@ An action command string, ``COMMAND_STRING``, determines what the action should 
                 outputs=...,
                 actions=[
                     hf.Action(
-                        environments=[hf.ActionEnvironment("python_env", scope="any")],
+                        environments=[hf.ActionEnvironment("python", scope="any")],
                         commands=[hf.Command("COMMAND_STRING")],
                     )
                 ]

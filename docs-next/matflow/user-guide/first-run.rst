@@ -9,8 +9,8 @@ solver required.
 Before you start
 ----------------
 
-Complete :doc:`../install/configure`, including the Python execution check, and
-keep that Python environment activated. Use a writable directory for the example
+Complete the :ref:`quick setup <quick-setup>`, which provisions and checks the
+Python environments, and keep MatFlow's Python virtual environment activated. Use a writable directory for the example
 and its results. This walkthrough runs locally on one core, without a cluster
 account or external solver.
 
@@ -90,8 +90,8 @@ supply a new workflow name with ``--name``.
 
 .. shared-include:: first-run/troubleshooting.rst.inc
 
-For command-not-found errors or Python verification failures, see
-:doc:`../install/configure`.
+For command-not-found errors or Python verification failures, see the
+troubleshooting section of :doc:`../install/configuration/python`.
 
 Next, :doc:`adapt-demo` to change one input and compare the result.
 Use :doc:`features/tasks` to understand how the template connects its calculations.

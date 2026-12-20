@@ -5,13 +5,12 @@
 Environment names are positional: `matflow env provision gmsh`, or several
 names. The source defaults to `builtin://catalogue.yaml`; custom file/URL/builtin
 manifests use `--source`. Use `--all` explicitly for all selected entries.
-**Environment-name compatibility:** MatFlow treats names such as `gmsh` and
-`gmsh_env` as equivalent, including in existing task schemas, workflow specifiers,
-and site selections. Newly provisioned definitions use the unsuffixed spelling.
+**Environment-name compatibility:** hpcflow and MatFlow treat `python` and
+`python_env` as equivalent, including in existing task schemas, workflow
+specifiers, and site selections. Use unsuffixed names in new definitions.
 If both spellings define the same environment and specifiers, resolve the
 ambiguity before using or replacing it; different specifier variants remain
-distinct. This compatibility is specific to MatFlow and does not change HPCFlow's
-default name matching.
+distinct.
 Bare invocation prints help; `--show` lists metadata choices without evaluating
 recipes, reading locks or probing tools. `--info` reports this root's UV/tool/cache,
 Python/SIF, registration and resolution paths without provisioning. Existing
@@ -214,8 +213,8 @@ container section and dated handoffs for examples and test results.
 ## Latest migration: existing MATLAB/MTEX
 
 MatFlow now registers `MatlabProvisioner` (`type: matlab-existing`, method
-`existing`) and provides built-in `matlab_env`. Use
-`matflow env provision matlab_env --var matlab_path PATH --var mtex_path PATH`,
+`existing`) and provides built-in `matlab`. Use
+`matflow env provision matlab --var matlab_path PATH --var mtex_path PATH`,
 or supply only `--var matlab_runtime_path PATH` for precompiled tools. This connects
 existing licensed software; it does not download or launch MATLAB. Filesystem
 checks and compiler availability are recorded, but the result is explicitly
@@ -238,7 +237,7 @@ software.
 matflow setup cambridge-CSD3 --dry-run
 matflow setup cambridge-CSD3 --var account PROJECT --var sif_path /shared/damask.sif
 matflow env provision --source provisioning/site.yaml --all --remote --dry-run
-matflow env provision damask_parse_env --specifier version 3.0.0a7 --dry-run
+matflow env provision damask_parse --specifier version 3.0.0a7 --dry-run
 ```
 
 With no source argument, `env provision` uses `builtin://catalogue.yaml` from the
@@ -365,12 +364,12 @@ installations:
         check_imports: [damask, damask_parse]
         platforms: [linux-x86_64]
 environments:
-  damask_parse_env:
+  damask_parse:
     - specifiers: {version: 3.0.0a7}
       installation: damask-python-a7
     - specifiers: {version: 3.0.0a3}
       installation: damask-python-a3
-  damask_python_env:
+  damask_python:
     specifiers: {version: 3.0.0a7}
     installation: damask-python-a7
 ```
@@ -396,12 +395,12 @@ the application's dependencies. For example, ship this in `matflow-configs`:
 schema_version: 1
 catalogue: builtin://catalogue.yaml
 environments:
-  damask_parse_env:
+  damask_parse:
     specifiers: {version: 3.0.0a7}
     prefer: [uv]
     # Optional commands run for installation, verification and workflow execution.
     # setup: ["module load ..."]
-  damask_env:
+  damask:
     site: cambridge-CSD3
     specifiers: {version: "3.1.0", build: ib}
     prefer: [import]
@@ -568,9 +567,7 @@ locally compiled binary was built without updating its version string, pass
 `workflow submit` (where it requires environment checks to be enabled). Validator failures of that
 environment are then reported as warnings, and the warnings are listed in the
 provisioning result. Nonzero exits and timeouts still fail. The option is not
-saved, so repeat it on each command that runs the check. The name may be given
-with or without the application's environment-name suffix, e.g. `damask` or
-`damask_env` in MatFlow:
+saved, so repeat it on each command that runs the check:
 
 ```console
 matflow setup CSF3 --warn-on-validation-failure damask
@@ -645,7 +642,7 @@ modified or incomplete installations fail without silently replacing them.
 ```yaml
 schema_version: 1
 environments:
-  solver_env:
+  solver:
     prefer: [apptainer]
     setup: ["module load apptainer"]
     implementations:
@@ -673,12 +670,12 @@ Application subclasses can override the runtime argument and environment hooks.
 MatFlow's DAMASK catalogue offers both engines for all three solver versions:
 
 ```console
-matflow env provision damask_env --specifier version 3.1.0 --method apptainer --root /shared/project/matflow-environments
+matflow env provision damask --specifier version 3.1.0 --method apptainer --root /shared/project/matflow-environments
 ```
 
 Choose `--method singularity` when that is the command supplied by the site.
 Docker remains MatFlow's default. A site selection manifest can set
-`prefer: [apptainer]` and `setup: ["module load apptainer"]` on `damask_env`,
+`prefer: [apptainer]` and `setup: ["module load apptainer"]` on `damask`,
 selecting the built-in recipe without copying image definitions. Setup commands
 run during provisioning, readiness checks and workflow execution. Use the site's
 actual module name; a complete CSD3 provisioning profile still needs validation.
@@ -748,12 +745,8 @@ registered by an earlier version moves it from `configured_envs.yaml` into
 To change a definition, update the provisioning inputs and rerun
 `env provision --replace` rather than editing the generated file.
 
-`env list` shows names without the application's environment-name suffix (such as
-`_env`), because lookups treat both spellings as the same environment. If the stored
-name uses the suffix, it follows in parentheses, for example `damask (damask_env)`.
-Each environment has one row with comma-separated specifiers. Rows are sorted by
-the suffix-free name, so old and new definitions of the same environment are listed
-together for easier comparison.
+`env list` shows and sorts by the unsuffixed name, regardless of how the name is
+stored. Each environment has one row with comma-separated specifiers.
 
 Site manifests can set `site` alongside `specifiers`. It is stored as environment
 metadata, not used to select a workflow environment. Run `env list --show-site`
@@ -792,7 +785,7 @@ Use an explicit editable override to test a working checkout while keeping the
 locked third-party dependencies:
 
 ```console
-matflow env provision damask_parse_env --specifier version 3.1.0 --editable . --editable ../hpcflow
+matflow env provision damask_parse --specifier version 3.1.0 --editable . --editable ../hpcflow
 ```
 
 Repeat `--editable PATH` for each local project, including dependencies such as
@@ -1089,7 +1082,7 @@ snapshots, so reprovisioning alone does not update them.
 MatFlow registers `Dream3DProvisioner` (catalogue type `dream3d`, based on UV).
 It combines a managed DREAM.3D distribution with the Python environment used by
 existing preprocessing and parsing actions. Both `dream_3D_runner` and
-`python_script` are registered in `dream_3D_env`.
+`python_script` are registered in `dream_3D`.
 
 The final legacy version is **6.5.171**. Its official download is now
 [available on request](https://dream3d.bluequartz.net/Download/); the former
@@ -1099,7 +1092,7 @@ not substituted for the legacy executable.
 Import an extracted Windows distribution:
 
 ```powershell
-matflow env provision dream_3D_env --var dream3d_source 'C:\software\DREAM3D-6.5.171-Win64'
+matflow env provision dream_3D --var dream3d_source 'C:\software\DREAM3D-6.5.171-Win64'
 ```
 
 A local folder is hashed during planning and reused in place, preserving its
@@ -1201,5 +1194,5 @@ Canonical next-docs setup prose lives in the docs worktree at
 `docs-next/shared/setup/provisioning.rst.inc` and
 `docs-next/shared/setup/environment-terminology.rst.inc`; use the snapshot export
 script rather than editing MatFlow `_shared` copies. The MatFlow
-`install/environments.rst` page links to that decision path. The detailed current
+`install/environments/existing-software.rst` page links to that decision path. The detailed current
 handoff is `docs/environment-provisioning-handoff-2026-12-14.md`.

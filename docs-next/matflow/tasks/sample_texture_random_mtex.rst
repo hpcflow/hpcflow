@@ -13,11 +13,11 @@ objective overview.
 Requirements
 ------------
 
-Configure ``matlab_env`` with MATLAB and MTEX available. The examples use
+Configure ``matlab`` with MATLAB and MTEX available. The examples use
 ``execution_mode: script``, which selects the ``run_mtex`` executable label.
 This label must invoke the MatFlow MATLAB script with its input and output paths
 and make the supporting MTEX functions available. A normal Python environment
-is insufficient; see :doc:`../install/environments` for registration.
+is insufficient; see :doc:`../install/environments/existing-software` for registration.
 
 The schema also declares ``compile`` and ``precompiled`` execution modes, using
 ``compile_mtex`` / ``run_compiled_mtex`` and ``run_precompiled_mtex`` respectively.

@@ -6,7 +6,7 @@ for installation and check the application's ``--version`` output. The CLI must
 be available before configuring its execution environment.
 
 **The saved Python environment conflicts with setup.** You may be running setup
-from a different virtual environment, or already have a custom ``python_env``.
+from a different virtual environment, or already have a custom ``python``.
 Inspect the saved definition before accepting changes. Use ``--replace`` only
 when you intend to update it. New workflows using that name can then select the
 updated definition.

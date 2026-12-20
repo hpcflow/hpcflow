@@ -23,11 +23,11 @@ describes the inputs and execution modes in detail.
 Requirements
 ------------
 
-Register ``matlab_env`` with MATLAB, MTEX and the executable labels needed by
+Register ``matlab`` with MATLAB, MTEX and the executable labels needed by
 both schemas. Check the execution mode supported by your installation; the
 sampling schema's default in the recorded task catalogue is script mode.
 A Python setup check does not verify the MATLAB/MTEX environment.
-See :doc:`../install/environments` for environment registration.
+See :doc:`../install/environments/existing-software` for environment registration.
 
 Run and inspect
 ---------------

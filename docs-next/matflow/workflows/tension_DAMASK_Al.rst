@@ -48,7 +48,7 @@ Configure the solver environment and Python environments required by all three
 schemas. The preparation and parsing stages need DAMASK-related Python tooling
 as well as the solver executable. Confirm compatibility between the installed
 MatFlow schemas, DAMASK input format and available executable version. See
-:doc:`../install/environments` and :doc:`../user-guide/configuration`.
+:doc:`../install/environments/existing-software` and :doc:`../install/configuration/local-and-cluster`.
 
 Review these inputs before submission:
 

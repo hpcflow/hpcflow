@@ -4464,10 +4464,9 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         ----------
         names:
             If specified, also set up these named environments using the same Python
-            executable and setup, otherwise just set up the `python_env` environment. This
-            should be a list of strings without the "_env" prefix, which will be added.
+            executable and setup. Names do not need the legacy ``_env`` suffix.
         python_env:
-            If True (default), set up the `python_env` environment.
+            If True (default), set up the default Python environment.
         use_current:
             Use the currently activate Python environment to provide a `python_script`
             executable within the environment. True by default.
@@ -4498,10 +4497,14 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
         setup.append(python_path_setup(shell, Path(sys.executable)))
         environments = []
         names_py = ["python"] if python_env else []
-        for name in sorted(set([*names_py, *(names if names else [])])):
+        environment_names = {
+            self.canonical_environment_name(f"{name}_env")
+            for name in [*names_py, *(names or [])]
+        }
+        for name in sorted(environment_names):
             environments.append(
                 self.Environment(
-                    name=f"{name}_env",
+                    name=name,
                     setup=setup,
                     executables=executables,
                     setup_label="python",
@@ -4565,7 +4568,7 @@ class BaseApp(MonitoringMixin, metaclass=Singleton):
 
     def check_python_env(
         self,
-        name: str = "python_env",
+        name: str | None = None,
         *,
         specifiers: Mapping[str, str] | None = None,
         shell: str | None = None,

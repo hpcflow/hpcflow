@@ -28,4 +28,4 @@ startup files that are not loaded by a batch job.
 
 Use ``hpcflow open config`` to open the configuration and ``hpcflow open env-source``
 to inspect environment sources. Existing detailed configuration examples remain
-available through :doc:`../reference/index`.
+available through :doc:`/reference/index`.

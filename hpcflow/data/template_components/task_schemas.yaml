@@ -8,7 +8,7 @@
     - parameter: p2
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: echo "$((<<parameter:p1>> + 100))"
           stdout: <<parameter:p2>>
@@ -23,7 +23,7 @@
     - parameter: p2
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: Write-Output ((<<parameter:p1>> + 100))
           stdout: <<parameter:p2>>
@@ -41,7 +41,7 @@
         - path: resources.os_name
           condition: { value.equal_to: posix }
       environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: echo "$((<<parameter:p1>> + 100))"
           stdout: <<parameter:p2>>
@@ -49,7 +49,7 @@
         - path: resources.os_name
           condition: { value.equal_to: nt }
       environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: Write-Output ((<<parameter:p1>> + 100))
           stdout: <<parameter:p2>>
@@ -64,7 +64,7 @@
     - parameter: p3
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: echo "$((<<parameter:p2>> + 100))"
           stdout: <<parameter:p3>>
@@ -79,7 +79,7 @@
     - parameter: p3
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: Write-Output ((<<parameter:p2>> + 100))
           stdout: <<parameter:p3>>
@@ -112,7 +112,7 @@
     - parameter: p3
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: >-
             Set-Content -Path .\test.txt -Value "hello from ${pwd}; p1=<<parameter:p1>> p2=<<parameter:p2>> p5=<<parameter:p5>>"
@@ -131,7 +131,7 @@
     - parameter: p4
   actions:
     - environments:
-        any: null_env
+        any: 'null'
       commands:
         - command: Start-Sleep 1; echo "p3=<<parameter:p3>>; orientations=<<parameter:orientations>>"
       output_file_parsers:

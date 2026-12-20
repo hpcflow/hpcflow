@@ -21,7 +21,7 @@ run for several choices of starting value and step.
    </div>
 
 Continue from :doc:`../first-run` with your copied ``numbers/`` directory
-and verified ``python_env``. The same files are available as a
+and verified ``python``. The same files are available as a
 :download:`versioned example download <../../examples/numbers.zip>`; extracting
 it creates the ``numbers/`` directory, with no additional launcher script.
 

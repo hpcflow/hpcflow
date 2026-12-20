@@ -18,14 +18,14 @@ to a Python installation created by UV or another environment manager.
      - A named execution interface used by tasks. A task requests an environment
        name and, optionally, specifiers. Its registered definition supplies setup
        commands, executable labels and supported core counts.
-     - ``damask_parse_env`` with ``version: "3.1.0"``, providing ``python_script``.
+     - ``analysis`` with ``version: "1.0"``, providing ``python_script``.
    * - **Implementation**
      - A recipe describing one way to provide an environment: the provisioning
        method, dependency lock or image, platform constraints and verification
        settings. It can describe creating software or connecting to an existing
        installation; the recipe is separate from that concrete installation.
-     - A UV recipe using Python ``3.12.12`` and ``uv/damask-3.1.0.txt``;
-       or a Docker recipe using a pinned image digest.
+     - A UV recipe using a Python version and dependency lock; or a Docker recipe
+       using a pinned image digest.
    * - **Installation**
      - The concrete software made available on a machine or container runtime.
        It can be created by provisioning or already exist. Several environment
@@ -36,7 +36,8 @@ to a Python installation created by UV or another environment manager.
      - A collection of environment definitions, versioned implementations and
        referenced assets such as dependency locks. It describes available
        choices, rather than listing what is installed locally.
-     - ``matflow/data/environments/catalogue.yaml`` and its supporting files.
+     - An application's ``data/environments/catalogue.yaml`` and its supporting
+       files.
 
 The relationship is: **a catalogue describes the choices; a task requests an
 environment; the resolver selects an implementation; provisioning creates or
@@ -56,7 +57,7 @@ artifacts and installation details.
 Related terms used in setup:
 
 * A **provisioner** is the registered Python class that applies an implementation,
-  such as ``UVProvisioner`` or ``Dream3DProvisioner``. Prefer this term to backend.
+  such as ``UVProvisioner``. Prefer this term to backend.
   A particular implementation supplies its dependency locks, image and settings.
 * A **site profile** combines scheduler and shell configuration with environment
   selections and site-specific launch policy.
@@ -66,8 +67,7 @@ Related terms used in setup:
   blueprint; it is not a filesystem path. The saved execution definitions in
   ``environment_sources`` are separate from this provisioning catalogue.
 
-For example, MatFlow's catalogue has a ``damask_parse_env`` definition for
-``3.1.0`` which references the installation definition ``damask-python-3.1.0``.
-That blueprint offers a UV implementation. Applying it creates or reuses the
-actual Python virtual environment, then registers a ``python_script`` command
-that uses its interpreter.
+For example, a catalogue can define a ``python`` that references a shared UV
+installation definition. Applying it creates or reuses the Python virtual
+environment, then registers a ``python_script`` command that uses its
+interpreter.

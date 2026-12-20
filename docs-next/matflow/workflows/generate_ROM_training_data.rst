@@ -66,8 +66,8 @@ Inputs and software to prepare
   four columns in the order selected by ``multi_path_sequences``: ``a_sl``,
   ``xi_0_sl[0]``, ``xi_inf_sl[0]`` and ``h_0_sl-sl``. Check units and provenance;
   the schematic's stand-in rows are not a dataset for use here.
-* **Software environments:** configure ``python_env`` for the Python MTEX sampling
-  script, ``dream_3D_env`` for microstructure generation, and the DAMASK solver
+* **Software environments:** configure ``python`` for the Python MTEX sampling
+  script, ``dream_3D`` for microstructure generation, and the DAMASK solver
   and Python processing environments. This sampling task uses Python MTEX,
   rather than the MATLAB MTEX task used by some other gallery examples.
 * **Microstructure:** review ``grid_size``, physical size, grain statistics and
@@ -75,7 +75,7 @@ Inputs and software to prepare
   for first-phase grains in the generated geometry. See
   :doc:`../tasks/generate_volume_element_from_statistics` for that distinction.
 
-Follow :doc:`../install/environments` for software registration. The source
+Follow :doc:`../install/environments/existing-software` for software registration. The source
 snapshot also includes site-specific Slurm partition, node-exclusion and
 ``--stepmgr`` settings. Adapt or remove them for your machine, and review
 ``max_array_size``, time requests and solver core counts with your scheduler.

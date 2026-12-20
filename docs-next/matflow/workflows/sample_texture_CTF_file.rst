@@ -25,15 +25,15 @@ data are available to your installation, or replace ``CTF_file_path`` with the
 path to a suitable measurement. The data file is not embedded in this YAML.
 For cluster execution, use a path accessible where the sampling task runs.
 
-Configure ``matlab_env`` and review ``EBSD_phase``, specimen symmetry and
+Configure ``matlab`` and review ``EBSD_phase``, specimen symmetry and
 ``EBSD_reference_frame_transformation`` for your data. The snapshot requests
 ``convertEuler2SpatialReferenceFrame`` and leaves ``EBSD_rotation`` unset;
 those choices must match the measurement convention, not merely allow a run
 to finish.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 

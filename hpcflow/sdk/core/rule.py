@@ -3,6 +3,7 @@ Rules apply conditions to workflow elements or loops.
 """
 
 from __future__ import annotations
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from valida.conditions import ConditionLike  # type: ignore
@@ -153,6 +154,14 @@ class Rule(JSONLike):
                     elem_res = element_like.get_resources()
 
                 res_path = self.path.split(".")[1:]
+                if (
+                    res_path[0] == "environments"
+                    and len(res_path) > 1
+                    and isinstance(envs := elem_res.get("environments"), Mapping)
+                    and (key := self._app.environment_name_key(res_path[1], envs))
+                    is not None
+                ):
+                    res_path[1] = key
                 try:
                     element_dat = get_in_container(
                         cont=elem_res, path=res_path, cast_indices=True

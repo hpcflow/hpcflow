@@ -2235,7 +2235,9 @@ class Action(JSONLike):
         self._program_data_out = program_data_out
         #: The environments in which this action can run.
         self.environments = environments or [
-            self._app.ActionEnvironment(environment="null_env")
+            self._app.ActionEnvironment(
+                environment=self._app.canonical_environment_name("null_env")
+            )
         ]
         #: The path to a builtin Jinja template to render.
         self.jinja_template = jinja_template

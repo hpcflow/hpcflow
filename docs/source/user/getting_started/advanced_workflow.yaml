@@ -17,7 +17,7 @@ template_components:
           environments:
             - scope:
                 type: any
-              environment: python_env
+              environment: python
           script_exe: python_script
           script: <<script:/full/path/to/process_input_file.py>>
           output_files:
@@ -47,13 +47,13 @@ template_components:
           environments:
             - scope:
                 type: any
-              environment: python_env
+              environment: python
         - script: <<script:/full/path/to/process_input_file.py>>
           script_exe: python_script
           environments:
             - scope:
                 type: any
-              environment: python_env
+              environment: python
           output_files:
             - processed_file
 

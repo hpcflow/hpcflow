@@ -49,5 +49,5 @@ This is an initial curated catalogue, not a complete inventory. See
 Schemas available in an installed release can differ from this preview.
 
 To understand how schemas are selected and connected, read
-:doc:`../user-guide/features/tasks`. Complete :doc:`../install/configure`
+:doc:`../user-guide/features/tasks`. Complete the :ref:`quick setup <quick-setup>`
 before running the examples on a schema page.

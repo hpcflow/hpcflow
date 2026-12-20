@@ -19,7 +19,7 @@ passes CSV parsing options to the reader.
 Prepare the example
 -------------------
 
-Configure ``formable_env`` with the ``python_script`` executable and required
+Configure ``formable`` with the ``python_script`` executable and required
 packages. The template references
 ``<<demo_data_file:surfalex_tensile_test.csv>>``; obtain the matching demo data
 or replace ``CSV_file_path`` with your own accessible CSV file. The download
@@ -31,8 +31,8 @@ and how the reader handles that convention; do not infer units from the column
 position alone.
 
 Download the template below into a writable directory and configure the required
-environments using :doc:`../install/environments`. Review your local or cluster
-resource settings before submission; see :doc:`../user-guide/configuration`.
+environments using :doc:`../install/environments/existing-software`. Review your local or cluster
+resource settings before submission; see :doc:`../install/configuration/local-and-cluster`.
 
 .. code-block:: console
 
