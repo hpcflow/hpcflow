@@ -380,11 +380,7 @@ class Config:
         self._config_cache: dict[tuple[str, bool, bool, bool], Any] = {}
 
         # note: this must go at the end, after all instance attributes have been set!
-        self._options.validate(
-            data=self.get_all(include_overrides=True),
-            logger=self._logger,
-            metadata=metadata,
-        )
+        self._validate()
 
     def __dir__(self) -> Iterator[str]:
         yield from super().__dir__()
@@ -666,7 +662,15 @@ class Config:
             self._unset_callbacks = unset_cb
 
     def _validate(self) -> None:
-        data = self.get_all(include_overrides=True)
+        # get_all resolves defaults and overrides, but only visits known keys.
+        # Keep unknown file keys visible to the schema's allowed_keys rule.
+        file_config = self._file.get_invoc_data(self._config_key)["config"]
+        data = {
+            key: value
+            for key, value in file_config.items()
+            if key not in self._configurable_keys
+        }
+        data.update(self.get_all(include_overrides=True))
         self._options.validate(
             data=data,
             logger=self._logger,
