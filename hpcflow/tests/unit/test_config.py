@@ -5,6 +5,7 @@ import os
 import time
 import pytest
 from click.testing import CliRunner
+from ruamel.yaml import YAML
 
 import hpcflow.sdk.config.config as config_module
 from hpcflow.app import app as hf
@@ -16,6 +17,7 @@ from hpcflow.sdk.config.errors import (
     ConfigNonConfigurableError,
     ConfigReadOnlyError,
     ConfigUnknownItemError,
+    ConfigValidationError,
 )
 
 
@@ -41,6 +43,22 @@ def test_raise_on_invalid_config_file(modifiable_config) -> None:
         hf.reload_config(config_dir=cfg_dir, warn=False)
     hf.reset_config(config_dir=cfg_dir, warn=False)
     hf.unload_config()
+
+
+def test_unknown_key_in_selected_config(modifiable_config) -> None:
+    cfg_path = hf.config.config_file_path
+    cfg_key = hf.config.config_key
+    yaml = YAML()
+    data = yaml.load(cfg_path)
+    configs = data["configs"]
+    configs["other"] = deepcopy(configs[cfg_key])
+    configs["other"]["config"]["machien"] = "typo"
+    yaml.dump(data, cfg_path)
+
+    # Only the selected invocation's settings should be validated.
+    hf.reload_config(config_dir=cfg_path.parent, config_key=cfg_key, warn=False)
+    with pytest.raises(ConfigValidationError, match="machien"):
+        hf.reload_config(config_dir=cfg_path.parent, config_key="other", warn=False)
 
 
 def test_reset_invalid_config(modifiable_config) -> None:
