@@ -1291,6 +1291,37 @@ def test_zarr_legacy_shard_group_concurrent_creation_is_tolerated(
     assert group.path == inner_path
 
 
+@pytest.mark.parametrize("persistent", [False, True])
+def test_zarr_legacy_shard_incomplete_metadata(
+    zarr_array_workflow: tuple, monkeypatch: pytest.MonkeyPatch, persistent: bool
+) -> None:
+    """A concurrent FSStore writer can expose .zgroup before it has written JSON."""
+    workflow, _ = zarr_array_workflow
+    store = cast("ZarrPersistentStore", workflow._store)
+    group = store._get_or_create_parameter_data_array_inner_group(0)
+    key = f"{group.path}/.zgroup"
+    store_type = type(group.store)
+    getitem = store_type.__getitem__
+    reads = 0
+
+    def read_metadata(storage: Any, name: str) -> bytes:
+        nonlocal reads
+        if name == key:
+            reads += 1
+            if persistent or reads == 1:
+                return b""
+        return getitem(storage, name)
+
+    monkeypatch.setattr(store_type, "__getitem__", read_metadata)
+    if persistent:
+        with pytest.raises(json.JSONDecodeError):
+            store._require_legacy_array_inner_group(0)
+        assert reads == store._LEGACY_GROUP_CREATE_ATTEMPTS
+    else:
+        assert store._require_legacy_array_inner_group(0).path == group.path
+        assert reads == 2
+
+
 @pytest.mark.parametrize("remove_directory", [False, True])
 def test_zarr_npz_only_output_missing_archive_raises(
     zarr_array_workflow: tuple,

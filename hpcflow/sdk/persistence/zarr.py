@@ -8,6 +8,7 @@ import copy
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from json import JSONDecodeError
 from pathlib import Path
 from typing import Any, cast, TYPE_CHECKING
 import msgpack  # type: ignore[import-untyped]
@@ -1876,24 +1877,25 @@ class ZarrPersistentStore(
         Zarr's ``Group.require_group`` is check-then-create: if another run creates
         the same shard between the existence check and the metadata write, zarr raises
         ``ContainsGroupError``. The group then exists, so retrying simply opens it.
-        Both writers produce identical ``.zgroup`` content via atomic replace, so no
-        corruption is possible.
+        An FSStore writer may also expose an incomplete ``.zgroup`` file. Give it
+        time to finish, but propagate the error if the metadata stays unreadable.
         """
-        last_exc: ContainsGroupError | None = None
-        for _ in range(self._LEGACY_GROUP_CREATE_ATTEMPTS):
+        for attempt in range(self._LEGACY_GROUP_CREATE_ATTEMPTS):
             try:
                 return self._get_or_create_parameter_data_array_inner_group(
                     parameter_idx, mode="r+"
                 )
-            except ContainsGroupError as exc:
-                last_exc = exc
+            except (ContainsGroupError, JSONDecodeError) as exc:
+                if attempt + 1 == self._LEGACY_GROUP_CREATE_ATTEMPTS:
+                    raise
                 self.logger.debug(
-                    "Legacy array shard group for parameter %d was created concurrently;"
-                    " retrying.",
+                    "Retrying legacy array shard for parameter %d after %s.",
                     parameter_idx,
+                    type(exc).__name__,
                 )
-        assert last_exc is not None
-        raise last_exc
+                if isinstance(exc, JSONDecodeError):
+                    time.sleep(0.01)
+        raise AssertionError("At least one legacy shard creation attempt is required")
 
     @TimeIt.decorator
     def _legacy_array_group_factory(self, parameter_idx: int) -> Callable[[], Group]:
